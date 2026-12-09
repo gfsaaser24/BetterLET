@@ -1,3 +1,5 @@
-- User Blocking now also covers notifications: blocked people never show in the bell menu, the notifications page or the pop-ups in the corner
-- The "In this Discussion" list now hides blocked people too
-- Groundwork for Firefox support
+- Works with LowEndTalk's new page layout again: the thread list, threads, categories and profiles fill the page
+- Hide seen is reliable now: threads you read on another browser or device also count, and going back to the list hides what you just opened
+- Thread previews and start dates no longer mark threads as read on the forum
+- Profile pages and hover cards show roles, thanks and other facts again
+- LowEndTalk's new light/dark button is hidden, so it does not fight the BetterLET theme
