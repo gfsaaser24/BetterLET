@@ -1,6 +1,21 @@
-// Checks for new releases and opens the update page. It holds no site data and sends none.
+// Checks for new releases, opens the update page, and runs the assistant's provider tabs.
+// It holds no site data and sends none.
 const API = 'https://betterlet-updates.emd437509.workers.dev/latest';
 const ALARM = 'bl-check';
+
+const ORIGINS = {
+  chatgpt: 'https://chatgpt.com',
+  claude: 'https://claude.ai',
+};
+
+// Temporary dev log. The panel posts to the same place.
+const beacon = (stage, data = {}) => {
+  fetch('http://127.0.0.1:7334/log', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ from: 'bg', stage, data, at: Date.now() }),
+  }).catch(() => {});
+};
 
 const newer = (a, b) => {
   const left = String(a).split('.').map(Number);
@@ -44,6 +59,7 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   chrome.alarms.create(ALARM, { periodInMinutes: 360, delayInMinutes: 1 });
   check();
   if (reason === 'install') openUpdate('?welcome=1');
+  chrome.sidePanel?.setOptions({ path: 'sidepanel.html', enabled: true }).catch(() => {});
   await finishUpdate();
 });
 
@@ -52,11 +68,222 @@ chrome.runtime.onStartup.addListener(check);
 finishUpdate();
 chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === ALARM) check(); });
 
+// ---- assistant ----
+
+/** One provider tab, reused. Hidden, so the panel stays the only thing on screen. */
+const findTab = async (origin) => {
+  const tabs = await chrome.tabs.query({ url: `${origin}/*` });
+  return tabs.find((tab) => tab.status === 'complete') || tabs[0] || null;
+};
+
+const ensureTab = async (provider) => {
+  const origin = ORIGINS[provider];
+  const existing = await findTab(origin);
+  if (existing) return existing.id;
+  const tab = await chrome.tabs.create({ url: `${origin}/`, active: false });
+  return tab.id;
+};
+
+const waitReady = async (tabId, origin, timeout = 45000) => {
+  const until = Date.now() + timeout;
+  while (Date.now() < until) {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (tab?.status === 'complete' && String(tab.url || '').startsWith(origin)) return tab;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  throw new Error('The provider tab did not finish loading.');
+};
+
+/** Scripts are injected only when a request needs them. */
+const inject = async (tabId, provider) => {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: [`page/${provider}.js`],
+    });
+  } catch (error) {
+    throw new Error(`Could not reach the ${provider} page. ${error.message}`);
+  }
+};
+
+/** id -> the panel port that started the request. */
+const requests = new Map();
+const modelRequests = new Map();
+
+const sendToTab = async (tabId, message) => {
+  try {
+    return await chrome.tabs.sendMessage(tabId, message);
+  } catch {
+    return null;
+  }
+};
+
+const listModels = async (port, provider) => {
+  const origin = ORIGINS[provider];
+  if (!origin) throw new Error('Unknown provider.');
+  const tabId = await ensureTab(provider);
+  await waitReady(tabId, origin);
+  await inject(tabId, provider);
+
+  const id = crypto.randomUUID();
+  modelRequests.set(id, port);
+  const sent = await sendToTab(tabId, { type: 'bl-models', id });
+  if (!sent) {
+    modelRequests.delete(id);
+    throw new Error('The provider page did not answer. Reload the tab and try again.');
+  }
+};
+
+const askProvider = async (port, { provider, prompt, fresh, model }) => {
+  beacon('ask-start', { provider, fresh, model });
+  const id = crypto.randomUUID();
+  const origin = ORIGINS[provider];
+  if (!origin) throw new Error('Unknown provider.');
+  const tabId = await ensureTab(provider);
+  beacon('tab', { provider, tabId });
+
+  if (fresh) {
+    await chrome.tabs.update(tabId, { url: `${origin}/` });
+    await new Promise((resolve) => setTimeout(resolve, 900));
+  }
+
+  await waitReady(tabId, origin);
+  await inject(tabId, provider);
+  beacon('inject', { provider });
+
+  requests.set(id, port);
+  port.postMessage({ type: 'status', text: provider === 'chatgpt' ? 'Sending to ChatGPT' : 'Sending to Claude' });
+
+  const sent = await sendToTab(tabId, { type: 'bl-ask', id, prompt, model });
+  beacon('sent', { ok: Boolean(sent) });
+  if (!sent) {
+    requests.delete(id);
+    throw new Error('The provider page did not answer. Reload the tab and try again.');
+  }
+  return id;
+};
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'bl-ai') return;
+  let current = null;
+  port.__clearCurrent = () => { current = null; };
+
+  port.onMessage.addListener((message) => {
+    if (message?.type === 'ask') {
+      if (current) {
+        port.postMessage({ type: 'error', message: 'One question at a time.' });
+        return;
+      }
+      current = 'pending';
+      askProvider(port, message)
+        .then((id) => { current = id; })
+        .catch((error) => {
+          current = null;
+          beacon('ask-error', { message: error.message });
+          port.postMessage({ type: 'error', message: error.message });
+        });
+      return;
+    }
+    if (message?.type === 'cancel' && current) {
+      const id = current;
+      current = null;
+      requests.delete(id);
+      if (id !== 'pending') {
+        findTab(ORIGINS[message.provider || 'chatgpt'])
+          .then((tab) => tab && sendToTab(tab.id, { type: 'bl-cancel', id }))
+          .catch(() => {});
+      }
+      port.postMessage({ type: 'done', text: '', cancelled: true });
+      return;
+    }
+    if (message?.type === 'reset') {
+      const origin = ORIGINS[message.provider];
+      if (!origin) return;
+      findTab(origin)
+        .then((tab) => {
+          if (!tab) return;
+          if (message.provider === 'chatgpt') chrome.tabs.update(tab.id, { url: `${origin}/` });
+          else sendToTab(tab.id, { type: 'bl-reset' });
+        })
+        .catch(() => {});
+      return;
+    }
+    if (message?.type === 'models') {
+      listModels(port, message.provider)
+        .catch((error) => port.postMessage({ type: 'models', models: [], error: error.message }));
+    }
+  });
+
+  port.onDisconnect.addListener(() => {
+    if (current) requests.delete(current);
+  });
+});
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message?.type === 'bl-open-update') openUpdate();
   if (message?.type === 'bl-check') {
     check().then(() => respond(true));
     return true;
   }
+
+  if (message?.type === 'bl-open-assistant') {
+    chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+      chrome.sidePanel.open(tab ? { tabId: tab.id } : {}).catch(() => {});
+    });
+    return false;
+  }
+
+  if (message?.type === 'bl-panel-ready') {
+    chrome.sidePanel.setOptions({ path: 'sidepanel.html', enabled: true }).catch(() => {});
+    return false;
+  }
+
+  if (message?.type === 'bl-models') {
+    const port = modelRequests.get(message.id);
+    if (port) {
+      port.postMessage({ type: 'models', models: message.models || [], error: message.error });
+      modelRequests.delete(message.id);
+    }
+    return false;
+  }
+
+  if (message?.type === 'bl-debug') {
+    beacon('page', message.data || {});
+    return false;
+  }
+
+  // Streaming messages from a provider tab.
+  if (message?.type?.startsWith('bl-delta') || message?.type === 'bl-done' || message?.type === 'bl-error') {
+    beacon('tab-msg', { kind: message.type, len: String(message.text || message.message || '').length });
+    const port = requests.get(message.id);
+    if (!port) return false;
+    try {
+      if (message.type === 'bl-delta') port.postMessage({ type: 'delta', text: message.text });
+      if (message.type === 'bl-done') {
+        port.postMessage({ type: 'done', text: message.text, conversationId: message.conversationId });
+        requests.delete(message.id);
+        port.__clearCurrent?.();
+      }
+      if (message.type === 'bl-error') {
+        port.postMessage({ type: 'error', message: message.message });
+        requests.delete(message.id);
+        port.__clearCurrent?.();
+      }
+    } catch {
+      requests.delete(message.id);
+    }
+    return false;
+  }
+
   return false;
+});
+
+chrome.commands?.onCommand.addListener(async (name) => {
+  if (name !== 'open-assistant') return;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  try {
+    await chrome.sidePanel.open(tab ? { tabId: tab.id } : {});
+  } catch {
+    // The side panel is Chrome only.
+  }
 });
