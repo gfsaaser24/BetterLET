@@ -128,8 +128,7 @@
     const deadline = Date.now() + 180000;
     let stableSince = 0;
     const beat = setInterval(() => {
-      try { chrome.runtime.sendMessage({ type: 'bl-debug', data: { stage: 'alive' } }); } catch { /* tab closing */ }
-    }, 8000);
+          }, 8000);
 
     while (Date.now() < deadline) {
       if (cancelled) {

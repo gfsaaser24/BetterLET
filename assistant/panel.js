@@ -1,25 +1,12 @@
 // The assistant panel: transcript, the tool loop, and settings.
 import { renderMarkdown, escapeHTML, extractToolCall, stripToolCall } from './util.js';
 import { runTool, setGap } from './tools.js';
-import { hasSession } from './claude.js';
 import * as store from './store.js';
 import { estimate, format as formatTokens, sum as sumTokens } from './tokens.js';
 
 const $ = (selector) => document.querySelector(selector);
 const log = $('#log');
 
-// Temporary: the tab title is the only thing a debugger outside the extension can read.
-const debug = (text) => {
-  document.title = `BLA | ${text}`.slice(0, 140);
-};
-
-const beacon = (stage, data = {}) => {
-  fetch('http://127.0.0.1:7334/log', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ from: 'panel', stage, data, at: Date.now() }),
-  }).catch(() => {});
-};
 const empty = $('#empty');
 const promptBox = $('#prompt');
 const sendButton = $('#send');
@@ -77,6 +64,7 @@ const state = {
     gap: 1200,
   },
   models: { claude: [], chatgpt: [] },
+  claudeLive: false,
   view: [],
   history: [],
   turns: 0,
@@ -96,28 +84,21 @@ const nextId = () => `m${++seq}`;
 let port = null;
 let pending = null;
 let modelWait = null;
-let deltaSeen = false;
 const sources = new Set();
 let streamingNode = null;
 
 const onPortMessage = (message) => {
   if (message.type === 'delta') {
-    if (!deltaSeen) {
-      deltaSeen = true;
-      beacon('panel-delta', { len: String(message.text || '').length });
-    }
     pending?.onDelta?.(message.text);
     return;
   }
   if (message.type === 'done') {
-    beacon('panel-done', { len: String(message.text || '').length });
     const current = pending;
     pending = null;
     current?.resolve({ text: message.text || '', usage: message.usage || null });
     return;
   }
   if (message.type === 'error') {
-    beacon('panel-error', { message: message.message });
     const current = pending;
     pending = null;
     current?.reject(new Error(message.message));
@@ -136,7 +117,6 @@ const connect = () => {
   port.onMessage.addListener(onPortMessage);
   port.onDisconnect.addListener(() => {
     port = null;
-    debug('port disconnected');
     const current = pending;
     pending = null;
     current?.reject?.(new Error('The assistant worker restarted. Ask again.'));
@@ -157,7 +137,6 @@ const post = (message) => {
 const setStatus = (text) => {
   const node = $('#status-text');
   if (node) node.textContent = text;
-  debug(text);
 };
 
 const markStatus = (on) => {
@@ -170,8 +149,6 @@ const markStatus = (on) => {
 const pageTurn = (provider, prompt, onDelta, fresh) =>
   new Promise((resolve, reject) => {
     pending = { onDelta, resolve, reject };
-    deltaSeen = false;
-    beacon('panel-ask', { provider, fresh, len: prompt.length });
     post({ type: 'ask', provider, prompt, fresh, model: currentModel() });
   });
 
@@ -236,7 +213,6 @@ const persist = () => {
     if (first) state.chat.title = first.text.slice(0, 80);
   }
   store.saveChat(structuredClone(state.chat)).catch(() => {});
-  beacon('saved', { tokens: state.chat.tokens, status: state.chat.status, turns: session.turns.length });
 };
 
 const updateCounter = () => {
@@ -244,7 +220,6 @@ const updateCounter = () => {
   if (!node) return;
   const used = sumTokens(state.chat?.tokens);
   node.textContent = used ? `${formatTokens(used)} ctx` : '';
-  debug(`${formatTokens(used)} ctx | ${state.provider}`);
 };
 
 
@@ -480,7 +455,6 @@ async function ask(text) {
       const call = extractToolCall(reply);
       if (!call) {
         const guarded = guardLinks(reply, sources);
-        beacon('answer', { text: guarded.slice(0, 500) });
         patch(last, guarded);
         state.history.push({ role: 'assistant', content: guarded });
         persist();
@@ -521,8 +495,6 @@ async function ask(text) {
     }
   } catch (error) {
     addView({ type: 'error', text: error.message || String(error) });
-    debug(`error: ${error.message || error}`);
-    beacon('panel-ask-error', { message: error.message || String(error) });
   } finally {
     setRunning(false);
     state.abort = null;
@@ -578,7 +550,6 @@ const paintModels = () => {
   modelQuick.value = state.settings.custom[state.provider] ? '__custom__' : chosen;
   customInput.value = state.settings.custom[state.provider] || '';
 
-  debug(`${state.provider} | ${list.length} models | ${currentModel() || 'none'}`);
   updateCounter();
 };
 
@@ -605,10 +576,10 @@ const requestModels = (provider) =>
   });
 
 async function loadClaudeModels() {
-  let list = (await requestModels('claude')).filter((model) => !/fable/i.test(`${model.id} ${model.name || ''}`));
-  const fallback = !list.length;
-  if (fallback) list = FALLBACK_MODELS;
-  beacon('models', { count: list.length, fallback });
+  const live = await requestModels('claude');
+  let list = live.filter((model) => !/fable/i.test(`${model.id} ${model.name || ''}`));
+  state.claudeLive = list.length > 0;
+  if (!state.claudeLive) list = FALLBACK_MODELS;
   state.models.claude = list;
   const preferred = 'claude-opus-5-5';
   if (!state.settings.model.claude || !list.some((item) => item.id === state.settings.model.claude)) {
@@ -619,24 +590,18 @@ async function loadClaudeModels() {
 }
 
 async function refresh(force) {
-  setStatus('Checking your sessions');
+  setStatus('Checking your session');
   markStatus(false);
   try {
     if (state.provider === 'claude') {
-      const ready = await hasSession();
-      if (!ready) {
-        markStatus(false);
-        setStatus('Open claude.ai and sign in once');
-        state.models.claude = [];
-        paintModels();
-        return;
-      }
-      markStatus(true);
-      setStatus('Claude is ready');
       if (force || !state.models.claude.length) await loadClaudeModels();
+      const live = Boolean(state.claudeLive);
+      markStatus(live);
+      setStatus(live ? 'Claude is ready' : 'Open claude.ai and sign in once');
+      paintModels();
     } else {
       markStatus(true);
-      setStatus('ChatGPT runs in a hidden tab');
+      setStatus('ChatGPT runs in a background tab');
       state.models.chatgpt = [{ id: '', name: 'Use the model on the page' }];
       state.settings.model.chatgpt = '';
       paintModels();
@@ -919,31 +884,13 @@ setInterval(() => {
   try { post({ type: 'ping' }); } catch { /* reconnect on the next tick */ }
 }, 15000);
 
-// Temporary self test: ?selftest=1 runs Claude, ?selftest=chatgpt runs ChatGPT.
-// ?ask=... runs any prompt.
-const params = new URLSearchParams(location.search);
-const selftest = params.get('selftest');
-const askParam = params.get('ask');
-const ask2Param = params.get('ask2');
-const freshParam = params.get('fresh');
-
-const runAsk = async (text) => {
-  debug('ask: start');
-  const timer = setTimeout(() => debug('ask: timeout'), 180000);
-  await ask(text);
-  clearTimeout(timer);
-  const last = state.view[state.view.length - 1];
-  const body = last ? (last.text || last.result || last.tool || '') : '';
-  debug(`ask: ${last?.type} | ${String(body).replace(/\s+/g, ' ').slice(0, 90)}`);
-};
-
 (async () => {
   try {
     await load();
     paintProvider();
 
     const last = await store.latestChat();
-    if (!freshParam && last && last.sessions?.length) {
+    if (last && last.sessions?.length) {
       state.chat = last;
       if (last.status === 'live') {
         last.status = 'ended';
@@ -976,38 +923,13 @@ const runAsk = async (text) => {
     }
 
     await refresh(false);
-    debug(`ready | ${state.provider} | ${state.models[state.provider].length} models`);
-
-    if (askParam) {
-      await runAsk(askParam);
-      if (ask2Param) await runAsk(ask2Param);
-    } else if (selftest) {
-      if (selftest === 'chatgpt') {
-        state.provider = 'chatgpt';
-        paintProvider();
-      }
-      debug(`selftest: ${state.provider} start`);
-      const timer = setTimeout(() => debug('selftest: timeout'), 120000);
-      await ask('Reply with exactly: ok');
-      clearTimeout(timer);
-      const last = state.view[state.view.length - 1];
-      const text = last ? (last.text || last.result || last.tool || '') : '';
-      debug(`selftest: ${last?.type} | ${String(text).replace(/\s+/g, ' ').slice(0, 90)}`);
-    }
   } catch (error) {
-    debug(`boot error: ${error.message || error}`);
+    addView({ type: 'error', text: error.message || String(error) });
   }
 })();
 
-// Poll the model list while the panel is open, and keep the chosen model selected.
-setInterval(async () => {
+// Keep the model list current while the panel is open.
+setInterval(() => {
   if (state.running || state.provider !== 'claude') return;
-  try {
-    if (await hasSession()) {
-      beacon('poll', {});
-      await loadClaudeModels();
-    }
-  } catch {
-    // The next tick tries again.
-  }
+  loadClaudeModels().catch(() => {});
 }, 120000);

@@ -8,15 +8,6 @@ const ORIGINS = {
   claude: 'https://claude.ai',
 };
 
-// Temporary dev log. The panel posts to the same place.
-const beacon = (stage, data = {}) => {
-  fetch('http://127.0.0.1:7334/log', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ from: 'bg', stage, data, at: Date.now() }),
-  }).catch(() => {});
-};
-
 const newer = (a, b) => {
   const left = String(a).split('.').map(Number);
   const right = String(b).split('.').map(Number);
@@ -135,12 +126,10 @@ const listModels = async (port, provider) => {
 };
 
 const askProvider = async (port, { provider, prompt, fresh, model }) => {
-  beacon('ask-start', { provider, fresh, model });
   const id = crypto.randomUUID();
   const origin = ORIGINS[provider];
   if (!origin) throw new Error('Unknown provider.');
   const tabId = await ensureTab(provider);
-  beacon('tab', { provider, tabId });
 
   if (fresh && provider === 'chatgpt') {
     await chrome.tabs.update(tabId, { url: `${origin}/` });
@@ -150,13 +139,11 @@ const askProvider = async (port, { provider, prompt, fresh, model }) => {
   await waitReady(tabId, origin);
   await inject(tabId, provider);
   if (fresh && provider === 'claude') await sendToTab(tabId, { type: 'bl-reset' });
-  beacon('inject', { provider });
 
   requests.set(id, port);
   port.postMessage({ type: 'status', text: provider === 'chatgpt' ? 'Sending to ChatGPT' : 'Sending to Claude' });
 
   const sent = await sendToTab(tabId, { type: 'bl-ask', id, prompt, model });
-  beacon('sent', { ok: Boolean(sent) });
   if (!sent) {
     requests.delete(id);
     throw new Error('The provider page did not answer. Reload the tab and try again.');
@@ -180,7 +167,6 @@ chrome.runtime.onConnect.addListener((port) => {
         .then((id) => { current = id; })
         .catch((error) => {
           current = null;
-          beacon('ask-error', { message: error.message });
           port.postMessage({ type: 'error', message: error.message });
         });
       return;
@@ -248,14 +234,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return false;
   }
 
-  if (message?.type === 'bl-debug') {
-    beacon('page', message.data || {});
-    return false;
-  }
-
   // Streaming messages from a provider tab.
   if (message?.type?.startsWith('bl-delta') || message?.type === 'bl-done' || message?.type === 'bl-error') {
-    beacon('tab-msg', { kind: message.type, len: String(message.text || message.message || '').length });
     const port = requests.get(message.id);
     if (!port) return false;
     try {

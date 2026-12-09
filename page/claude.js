@@ -74,10 +74,6 @@
     try { chrome.runtime.sendMessage({ type, id, ...data }); } catch { /* tab closing */ }
   };
 
-  const note = (stage, data = {}) => {
-    try { chrome.runtime.sendMessage({ type: 'bl-debug', data: { stage, ...data } }); } catch { /* tab closing */ }
-  };
-
   const json = async (path, options = {}) => {
     const response = await fetch(path, {
       credentials: 'include',
@@ -127,7 +123,6 @@
       method: 'POST',
       body: JSON.stringify({ uuid, name: '', is_temporary: true }),
     });
-    note('created', { temp: data?.is_temporary === true, keys: Object.keys(data || {}).join(',') });
     return uuid;
   };
 
@@ -165,7 +160,6 @@
         throw new Error(`Claude returned ${response.status}. ${body.slice(0, 160)}`);
       }
       const type = response.headers.get('content-type') || '';
-      note('open', { status: response.status, type });
       if (!type.includes('text/event-stream')) {
         throw new Error('Claude sent an unexpected reply. Reload the Claude tab and try again.');
       }
@@ -174,13 +168,9 @@
       const decoder = new TextDecoder();
       let buffer = '';
       let sent = '';
-      let events = 0;
-      let first = true;
       let native = null;
       let nativeJson = '';
       const usage = { in: 0, out: 0 };
-
-      const beat = setInterval(() => note('alive', { len: sent.length, events }), 8000);
 
       const handle = (line) => {
         if (!line.startsWith('data:')) return;
@@ -188,11 +178,6 @@
         if (!payload || payload === '[DONE]') return;
         let event;
         try { event = JSON.parse(payload); } catch { return; }
-        events += 1;
-        if (first) {
-          first = false;
-          note('event', { keys: Object.keys(event).join(','), sample: JSON.stringify(event).slice(0, 200) });
-        }
 
         const append = (chunk) => {
           if (!chunk) return;
@@ -229,7 +214,6 @@
         }
         if (event.type === 'content_block_stop' && native) {
           try { if (nativeJson) native.args = JSON.parse(nativeJson); } catch { /* keep the partial */ }
-          note('native-tool', { name: native.name, args: JSON.stringify(native.args).slice(0, 120) });
           return;
         }
         if (event.error?.message) throw new Error(event.error.message);
@@ -258,11 +242,9 @@
       }
       for (const line of buffer.split('\n')) handle(line);
 
-      clearInterval(beat);
       if (native?.name) {
         sent = JSON.stringify({ tool: native.name, args: native.args || {} });
       }
-      note('usage', { in: usage.in, out: usage.out });
       post2('bl-done', { text: sent, usage });
     } catch (error) {
       if (error.name === 'AbortError') post2('bl-done', { text: '', usage });
