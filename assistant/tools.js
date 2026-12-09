@@ -67,26 +67,42 @@ const tools = {
     const query = String(args?.query || '').trim();
     if (!query) throw new Error('search_posts needs a query.');
     const days = Math.max(1, Math.min(365, Number(args?.days) || 7));
-    const data = await api(`/api/v2/search?query=${encodeURIComponent(query)}&limit=50&sort=-dateInserted`);
+    const category = String(args?.category || '').trim();
+    const offers = args?.offers === true || /offers/i.test(category);
+    const params = new URLSearchParams({ query, limit: '50', sort: '-dateInserted' });
+    if (offers) params.set('categoryID', '2');
+    const data = await api(`/api/v2/search?${params.toString()}`);
     const cutoff = Date.now() - days * 86400000;
 
-    const hits = records(data)
-      .filter((item) => !item.dateInserted || Date.parse(item.dateInserted) >= cutoff)
-      .slice(0, 15)
-      .map((item) => ({
-        discussionId: item.discussionID || 0,
-        title: String(item.name || '').replace(/^Re:\s*/i, ''),
-        at: item.dateInserted || '',
-        text: (item.bodyPlainText || htmlToText(item.body)).slice(0, 500),
-      }));
+    // One thread can have many hits. Keep the newest hit per thread, and say how many there were.
+    const byThread = new Map();
+    for (const item of records(data)) {
+      if (item.dateInserted && Date.parse(item.dateInserted) < cutoff) continue;
+      const id = item.discussionID || 0;
+      if (!id) continue;
+      const prior = byThread.get(id);
+      if (!prior || String(item.dateInserted) > String(prior.at)) {
+        byThread.set(id, {
+          discussionId: id,
+          title: String(item.name || '').replace(/^Re:\s*/i, ''),
+          at: item.dateInserted || '',
+          text: (item.bodyPlainText || htmlToText(item.body)).slice(0, 500),
+          hits: prior ? prior.hits : 1,
+        });
+      } else {
+        prior.hits += 1;
+      }
+    }
 
+    const hits = [...byThread.values()].slice(0, 15);
     return {
       query,
       days,
+      scope: offers ? 'Offers' : 'All categories',
       hits,
       note: hits.length
-        ? 'Snippets. Call read_thread on the ids that look like offers.'
-        : 'No post in this window matched. Try another spelling, or more days.',
+        ? 'One snippet per thread. Call read_thread on the ids that look like offers. A snippet from a buyer is not an offer.'
+        : 'No post in this window matched. Try another spelling ("2GB", "2 GB", "2048MB"), or more days.',
     };
   },
 

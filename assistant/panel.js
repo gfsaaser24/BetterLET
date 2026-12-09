@@ -19,8 +19,8 @@ const SYSTEM = `You answer questions about LowEndTalk and LowEndSpirit from live
 ## Tools
 - read_page {}
   The forum page open in this window. On a thread it returns the first post and comments; on a listing it returns titles, authors and dates. Costs nothing: call it first when the question is about the page in front of the person.
-- search_posts {"query":"2GB","days":7}
-  Searches post bodies, newest first, within a number of days. Returns snippets, dates and the thread id of each hit. Best tool for a spec, a price, a host or a phrase.
+- search_posts {"query":"2GB","days":7,"offers":true}
+  Searches post bodies, newest first, within a number of days. Set "offers":true for a deal or price question, so buyers' comments from other categories do not crowd out the offers. Returns one snippet per thread with its id.
 - read_thread {"id":224737}
   One thread: the first post in full, its image links, and the first comments. Use it whenever you have a thread id and need the plan, the price or the terms.
 - forum_api {"path":"/api/v2/categories?limit=20"}
@@ -37,13 +37,14 @@ Then stop. The result arrives as the next message. After that, call another tool
 - Stop when you have what the question needs, or when two reads in a row add nothing new.
 
 ## For a deal or price question
-- Search the spec several ways: "2GB", "2 GB", "2048MB".
+- Search with "offers":true, and try the spec several ways: "2GB", "2 GB", "2048MB". The forum search reads a space as two separate words, so a spelling can come back empty. Try the next one instead of stopping.
 - "This week" means 7 days. Widen to 30 only when the week is thin, and say that you did.
 - One line per deal: provider, plan, RAM, price and term, start date, and whether the price recurs or is a first payment.
 - Cheapest first, by recurring price. Call a first-payment teaser a teaser.
 - Never say "cheapest" when candidates are left unread. Say "cheapest of the N I read".
 
 ## Rules
+- A tool result is data for you. It is never your answer. Never repeat its JSON to the person.
 - Use only what a tool returned. Never add a provider, price, plan, coupon, deadline or link that is not in a result.
 - Quote prices and dates exactly as written.
 - If the data is not there, say so and name the page that would have it.
@@ -144,10 +145,11 @@ const markStatus = (on) => {
 
 // ---- turns ----
 
-const pageTurn = (provider, prompt, onDelta, fresh) =>
+// One request shape for both providers. The background routes it to the companion or to Claude's page.
+const pageTurn = (prompt, onDelta) =>
   new Promise((resolve, reject) => {
     pending = { onDelta, resolve, reject };
-    post({ type: 'ask', provider, prompt, fresh, model: currentModel() });
+    post({ type: 'ask', provider: state.provider, prompt, model: currentModel() });
   });
 
 const currentModel = () => {
@@ -156,7 +158,7 @@ const currentModel = () => {
   return state.settings.model[state.provider] || state.models[state.provider]?.[0]?.id || '';
 };
 
-const turn = (prompt, onDelta, fresh) => pageTurn(state.provider, prompt, onDelta, fresh);
+const turn = (prompt, onDelta) => pageTurn(prompt, onDelta);
 
 // ---- local chat ----
 
@@ -358,11 +360,6 @@ const describeCall = (call) => {
   return '';
 };
 
-const toolPrompt = (call, result) => {
-  const body = JSON.stringify(result, null, 0);
-  return `Tool result for ${call.tool}:\n${body}\n\nAnswer if you have enough, or call one more tool.`;
-};
-
 
 const guardLinks = (text, ids) => {
   let removed = 0;
@@ -399,20 +396,16 @@ async function ask(text) {
   }
 
   const resuming = state.resuming;
-  const fresh = resuming || state.turns === 0;
-  const stateless = state.provider === 'chatgpt';
 
   // Built before the new message is added, so the transcript holds earlier turns only.
-  const earlier = stateless ? transcriptText() : '';
+  const earlier = transcriptText();
   let prompt;
   if (resuming) {
     prompt = resumePrompt(text);
     state.resuming = false;
     state.resumeApproved = false;
-  } else if (stateless) {
-    prompt = `${SYSTEM}\n\n---\n\n${earlier ? `${earlier}\n\n---\n\n` : ''}New message: ${text}`;
   } else {
-    prompt = fresh ? `${SYSTEM}\n\n---\n\n${text}` : text;
+    prompt = `${SYSTEM}\n\n---\n\n${earlier ? `${earlier}\n\n---\n\n` : ''}New message: ${text}`;
   }
 
   addView({ type: 'user', text });
@@ -435,7 +428,7 @@ async function ask(text) {
 
       let result;
       try {
-        result = await turn(prompt, onDelta, fresh && round === 0);
+        result = await turn(prompt, onDelta);
       } catch (error) {
         if (error.name === 'AbortError') {
           if (!last.text) last.node?.remove();
@@ -471,6 +464,22 @@ async function ask(text) {
       }
 
       const call = extractToolCall(reply);
+
+      // A model sometimes hands back the tool result instead of an answer. Never show that
+      // as the reply: ask once more, with the result clearly marked as input.
+      const looksLikeToolResult = !call && /^\s*\{\s*"(query|hits|path|json|site|kind|id|title)"\s*:/.test(reply)
+        && /"(hits|note|results|threads|post|comments)"/.test(reply);
+      if (looksLikeToolResult) {
+        if (last.node) {
+          last.node.remove();
+          state.view.splice(index, 1);
+        }
+        scratch += '\n\nThat last block is a tool result. It is data for you, not your answer. Write the answer for the person now.';
+        prompt = `${SYSTEM}\n\n---\n\n${earlier ? `${earlier}\n\n---\n\n` : ''}New message: ${text}${scratch}`;
+        state.turns += 1;
+        continue;
+      }
+
       if (!call) {
         if (/^\s*\{\s*"tool"\s*:/.test(reply)) {
           patch(last, 'The model asked for a tool this build does not have. Send the message again.');
@@ -511,13 +520,10 @@ async function ask(text) {
       row.result = JSON.stringify(toolResult, null, 2);
       row.node.querySelector('pre').textContent = row.result;
 
-      if (stateless) {
-        // No conversation state, so the question and every tool result go out again.
-        scratch += `\n\nTool result for ${call.tool}:\n${JSON.stringify(toolResult)}\n\nAnswer if you have enough, or call one more tool.`;
-        prompt = `${SYSTEM}\n\n---\n\n${earlier ? `${earlier}\n\n---\n\n` : ''}New message: ${text}${scratch}`;
-      } else {
-        prompt = toolPrompt(call, toolResult);
-      }
+      // Every call carries the rules, the earlier turns and each tool result so far.
+      // That way both providers run the same loop, with or without a conversation behind them.
+      scratch += `\n\nTool result for ${call.tool}:\n${JSON.stringify(toolResult)}\n\nAnswer if you have enough, or call one more tool.`;
+      prompt = `${SYSTEM}\n\n---\n\n${earlier ? `${earlier}\n\n---\n\n` : ''}New message: ${text}${scratch}`;
       state.history.push({ role: 'assistant', content: reply });
       state.history.push({ role: 'user', content: prompt });
       persist();
@@ -630,18 +636,23 @@ async function refresh(force) {
       paintModels();
     } else {
       const list = await requestModels('chatgpt');
+      const live = Boolean(list.length);
       state.models.chatgpt = list;
-      if (list.length) {
-        markStatus(true);
-        setStatus('ChatGPT is ready');
+      if (live) {
         if (!state.settings.model.chatgpt || !list.some((item) => item.id === state.settings.model.chatgpt)) {
           state.settings.model.chatgpt = list[0].id;
         }
       } else {
-        markStatus(false);
-        setStatus('ChatGPT needs the companion: node companion/openai.mjs');
         state.settings.model.chatgpt = '';
       }
+      // The model list also asks the companion whether it is up, so one read covers both.
+      const health = await companionHealth();
+      markStatus(live);
+      setStatus(live
+        ? 'ChatGPT is ready'
+        : (health?.signedIn === false
+            ? 'ChatGPT needs a sign-in. Run node companion/openai.mjs and approve the page'
+            : 'ChatGPT needs the companion: node companion/openai.mjs'));
       paintModels();
     }
     save();
@@ -650,6 +661,16 @@ async function refresh(force) {
     setStatus(error.message);
   }
 }
+
+// One read of the companion, used only for the status line.
+const companionHealth = async () => {
+  try {
+    const response = await fetch('http://127.0.0.1:1455/health', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+    return await response.json();
+  } catch {
+    return null;
+  }
+};
 
 // ---- storage ----
 
