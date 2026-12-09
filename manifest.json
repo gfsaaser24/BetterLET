@@ -59,7 +59,8 @@
     "https://lowendtalk.com/*",
     "https://lowendspirit.com/*",
     "https://chatgpt.com/*",
-    "https://claude.ai/*"
+    "https://claude.ai/*",
+    "http://127.0.0.1:1455/*"
   ],
   "commands": {
     "open-assistant": {

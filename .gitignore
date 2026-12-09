@@ -1,2 +1,4 @@
 cloud/.wrangler
 cloud/worker/.wrangler
+companion/openai.json
+

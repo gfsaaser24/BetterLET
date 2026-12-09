@@ -559,7 +559,7 @@ const fillSelect = (select, list, placeholder, withCustom = false) => {
     option.textContent = model.name;
     select.append(option);
   }
-  if (withCustom && state.provider !== 'chatgpt') {
+  if (withCustom) {
     const custom = document.createElement('option');
     custom.value = '__custom__';
     custom.textContent = 'Custom model…';
@@ -569,7 +569,7 @@ const fillSelect = (select, list, placeholder, withCustom = false) => {
 
 const paintModels = () => {
   const list = state.models[state.provider] || [];
-  const placeholder = state.provider === 'chatgpt' ? 'Page model' : 'No model found';
+  const placeholder = state.provider === 'chatgpt' ? 'Not signed in' : 'No model found';
   const chosen = state.settings.model[state.provider] || list[0]?.id || '';
 
   fillSelect(modelSelect, list, placeholder);
@@ -629,10 +629,19 @@ async function refresh(force) {
       setStatus(live ? 'Claude is ready' : 'Open claude.ai and sign in once');
       paintModels();
     } else {
-      markStatus(true);
-      setStatus('ChatGPT runs in a background tab');
-      state.models.chatgpt = [{ id: '', name: 'Use the model on the page' }];
-      state.settings.model.chatgpt = '';
+      const list = await requestModels('chatgpt');
+      state.models.chatgpt = list;
+      if (list.length) {
+        markStatus(true);
+        setStatus('ChatGPT is ready');
+        if (!state.settings.model.chatgpt || !list.some((item) => item.id === state.settings.model.chatgpt)) {
+          state.settings.model.chatgpt = list[0].id;
+        }
+      } else {
+        markStatus(false);
+        setStatus('ChatGPT needs the companion: node companion/openai.mjs');
+        state.settings.model.chatgpt = '';
+      }
       paintModels();
     }
     save();

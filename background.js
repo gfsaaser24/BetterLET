@@ -8,6 +8,27 @@ const ORIGINS = {
   claude: 'https://claude.ai',
 };
 
+// The local companion holds the ChatGPT tokens, so none are stored in the extension.
+// No answer means it is not running and the hidden tab is used instead.
+const COMPANION = 'http://127.0.0.1:1455';
+
+const companion = async (path, body) => {
+  try {
+    const response = await fetch(`${COMPANION}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: body ? { 'content-type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined,
+      cache: 'no-store',
+      signal: AbortSignal.timeout(body ? 300000 : 20000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) return { error: data.error || `The companion returned ${response.status}.` };
+    return data;
+  } catch {
+    return null;
+  }
+};
+
 const newer = (a, b) => {
   const left = String(a).split('.').map(Number);
   const right = String(b).split('.').map(Number);
@@ -110,6 +131,14 @@ const sendToTab = async (tabId, message) => {
 };
 
 const listModels = async (port, provider) => {
+  if (provider === 'chatgpt') {
+    const live = await companion('/models');
+    if (live?.models?.length) {
+      port.postMessage({ type: 'models', models: live.models });
+      return;
+    }
+  }
+
   const origin = ORIGINS[provider];
   if (!origin) throw new Error('Unknown provider.');
   const tabId = await ensureTab(provider);
@@ -127,6 +156,17 @@ const listModels = async (port, provider) => {
 
 const askProvider = async (port, { provider, prompt, fresh, model }) => {
   const id = crypto.randomUUID();
+
+  if (provider === 'chatgpt') {
+    port.postMessage({ type: 'status', text: 'Asking ChatGPT' });
+    const live = await companion('/ask', { prompt, model });
+    if (live) {
+      if (live.text) port.postMessage({ type: 'done', text: live.text, usage: live.usage });
+      else port.postMessage({ type: 'error', message: live.error || 'ChatGPT sent nothing back.' });
+      return id;
+    }
+  }
+
   const origin = ORIGINS[provider];
   if (!origin) throw new Error('Unknown provider.');
   const tabId = await ensureTab(provider);
