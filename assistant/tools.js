@@ -43,14 +43,60 @@ const wholeThread = async (site, discussion) => {
   };
 };
 
+// A page the site delivers whole, read as text in the forum tab.
+const page = async (path) => {
+  const result = await chrome.runtime.sendMessage({ type: 'bl-forum-page', path });
+  if (!result) throw new Error('The assistant worker did not answer.');
+  if (result.error) throw new Error(String(result.error).slice(0, 200));
+  const text = String(result.text || '');
+  return { url: result.url, text, tokens: tokensOf(text) };
+};
+
 const tools = {
+  /** Your private message inbox: who wrote, the first line, how many messages, when. */
+  async inbox() {
+    return page('/messages/inbox');
+  },
+
+  /** One conversation, with every message. id is the number in the inbox link. */
+  async read_conversation(args) {
+    const id = idOf(args?.id);
+    if (!id) throw new Error('read_conversation needs a conversation id.');
+    return page(`/messages/${id}`);
+  },
+
+  /** The threads you bookmarked. */
+  async bookmarks() {
+    return page('/discussions/bookmarked');
+  },
+
+  /** The provider directory: each provider, its representative, its offers and votes. */
+  async providers(args) {
+    const query = String(args?.search || '').trim();
+    return page(query ? `/providers?search=${encodeURIComponent(query)}` : '/providers');
+  },
+
+  /** Who helps most, and the top offers, for a period. */
+  async leaderboard(args) {
+    const period = ['week', 'month', 'quarter', 'year', 'all'].includes(args?.period) ? args.period : 'month';
+    const map = { week: 'Past+week', month: 'Past+month', quarter: 'Past+3+months', year: 'Past+year', all: 'All+time' };
+    return page(`/leaderboard?range=${map[period]}`);
+  },
+
+  /** Any other page of the forum, as text. */
+  async read_forum_page(args) {
+    const path = String(args?.path || '').trim();
+    if (!path.startsWith('/')) throw new Error('read_forum_page takes a path that starts with /.');
+    return page(path);
+  },
+
   /** The forum page open in this window. On a thread, the whole first post. */
   async read_page() {
     const opened = await chrome.runtime.sendMessage({ type: 'bl-open-page' });
     if (!opened) throw new Error('The assistant worker did not answer.');
     if (opened.error) throw new Error(opened.error);
 
-    const id = idOf(String(opened.url || '').match(/\/discussion\/(\d+)/)?.[1] || ''));
+    const id = idOf(String(opened.url || '').match(/\/discussion\/(\d+)/)?.[1] || '');
     const site = /lowendspirit\.com/.test(opened.url) ? SITES.les : SITES.let;
     if (id) return wholeThread(site, await api(`/api/v2/discussions/${id}`));
 

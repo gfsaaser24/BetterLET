@@ -37,6 +37,18 @@ const SYSTEM = `You answer questions about LowEndTalk and LowEndSpirit from live
   Every category with its counts.
 - forum_api {"path":"/api/v2/discussions?limit=5&page=2"}
   Any other read of the forum API. Use it for paging, filters, and anything the tools above do not cover.
+- inbox {}
+  Your private message inbox: who wrote, the first line, how many messages, when.
+- read_conversation {"id":12345}
+  One conversation, with every message.
+- bookmarks {}
+  The threads you bookmarked.
+- providers {"search":"hosting"}
+  The provider directory: each provider, its representative, its offers and votes.
+- leaderboard {"period":"month"}
+  Who helps most, and the top offers. period is week, month, quarter, year or all.
+- read_forum_page {"path":"/discussions"}
+  Any other page of the forum, as text.
 
 "site":"les" on any tool reads LowEndSpirit instead of LowEndTalk.
 
@@ -267,6 +279,12 @@ const toolName = (name) => ({
   user_comments: "Read a member's comments",
   categories: 'Read the categories',
   forum_api: 'Asked the forum API',
+  inbox: 'Read the inbox',
+  read_conversation: 'Read a conversation',
+  bookmarks: 'Read the bookmarks',
+  providers: 'Read the provider directory',
+  leaderboard: 'Read the leaderboard',
+  read_forum_page: 'Read a forum page',
 }[name] || name);
 
 // The forum API names a thread three ways. Collect all of them.
@@ -378,7 +396,10 @@ const describeCall = (call) => {
   if (call.tool === 'list_threads') return args.category || (args.page ? `page ${args.page}` : '');
   if (call.tool === 'read_user') return args.name || (args.id ? `#${args.id}` : '');
   if (call.tool === 'user_threads' || call.tool === 'user_comments') return args.userId ? `user ${args.userId}` : '';
-  if (call.tool === 'forum_api') return args.path || '';
+  if (call.tool === 'forum_api' || call.tool === 'read_forum_page') return args.path || '';
+  if (call.tool === 'read_conversation') return args.id ? `#${args.id}` : '';
+  if (call.tool === 'providers') return args.search || '';
+  if (call.tool === 'leaderboard') return args.period || '';
   return '';
 };
 

@@ -1,15 +1,11 @@
-// Checks for new releases, opens the update page, and runs the assistant's provider tabs.
+// Checks for new releases, opens the update page, and carries the assistant's traffic.
 // It holds no site data and sends none.
 const API = 'https://betterlet-updates.emd437509.workers.dev/latest';
 const ALARM = 'bl-check';
 
-const ORIGINS = {
-  chatgpt: 'https://chatgpt.com',
-  claude: 'https://claude.ai',
-};
+const CLAUDE_ORIGIN = 'https://claude.ai';
 
 // The local companion holds the ChatGPT tokens, so none are stored in the extension.
-// No answer means it is not running and the hidden tab is used instead.
 const COMPANION = 'http://127.0.0.1:1455';
 
 const companion = async (path, body) => {
@@ -82,115 +78,9 @@ chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === ALARM) check()
 
 // ---- assistant ----
 
-/** One provider tab, reused. Hidden, so the panel stays the only thing on screen. */
-const findTab = async (origin) => {
-  const tabs = await chrome.tabs.query({ url: `${origin}/*` });
-  return tabs.find((tab) => tab.status === 'complete') || tabs[0] || null;
-};
-
-const ensureTab = async (provider) => {
-  const origin = ORIGINS[provider];
-  const existing = await findTab(origin);
-  if (existing) return existing.id;
-  const tab = await chrome.tabs.create({ url: `${origin}/`, active: false });
-  return tab.id;
-};
-
-const waitReady = async (tabId, origin, timeout = 45000) => {
-  const until = Date.now() + timeout;
-  while (Date.now() < until) {
-    const tab = await chrome.tabs.get(tabId).catch(() => null);
-    if (tab?.status === 'complete' && String(tab.url || '').startsWith(origin)) return tab;
-    await new Promise((resolve) => setTimeout(resolve, 400));
-  }
-  throw new Error('The provider tab did not finish loading.');
-};
-
-/** Scripts are injected only when a request needs them. */
-const inject = async (tabId, provider) => {
-  try {
-    await chrome.scripting.executeScript({
-      target: { tabId },
-      files: [`page/${provider}.js`],
-    });
-  } catch (error) {
-    throw new Error(`Could not reach the ${provider} page. ${error.message}`);
-  }
-};
-
-/** id -> the panel port that started the request. */
-const requests = new Map();
-const modelRequests = new Map();
-
-const sendToTab = async (tabId, message) => {
-  try {
-    return await chrome.tabs.sendMessage(tabId, message);
-  } catch {
-    return null;
-  }
-};
-
-const listModels = async (port, provider) => {
-  if (provider === 'chatgpt') {
-    const live = await companion('/models');
-    if (live?.models?.length) {
-      port.postMessage({ type: 'models', models: live.models });
-      return;
-    }
-  }
-
-  const origin = ORIGINS[provider];
-  if (!origin) throw new Error('Unknown provider.');
-  const tabId = await ensureTab(provider);
-  await waitReady(tabId, origin);
-  await inject(tabId, provider);
-
-  const id = crypto.randomUUID();
-  modelRequests.set(id, port);
-  const sent = await sendToTab(tabId, { type: 'bl-models', id });
-  if (!sent) {
-    modelRequests.delete(id);
-    throw new Error('The provider page did not answer. Reload the tab and try again.');
-  }
-};
-
-const askProvider = async (port, { provider, prompt, fresh, model }) => {
-  const id = crypto.randomUUID();
-
-  if (provider === 'chatgpt') {
-    port.postMessage({ type: 'status', text: 'Asking ChatGPT' });
-    const live = await companion('/ask', { prompt, model });
-    if (live) {
-      if (live.text) port.postMessage({ type: 'done', text: live.text, usage: live.usage });
-      else port.postMessage({ type: 'error', message: live.error || 'ChatGPT sent nothing back.' });
-      // Nothing to cancel on this path, so release the slot now.
-      return null;
-    }
-  }
-
-  const origin = ORIGINS[provider];
-  if (!origin) throw new Error('Unknown provider.');
-  const tabId = await ensureTab(provider);
-
-  if (fresh && provider === 'chatgpt') {
-    await chrome.tabs.update(tabId, { url: `${origin}/` });
-    await new Promise((resolve) => setTimeout(resolve, 900));
-  }
-
-  await waitReady(tabId, origin);
-  await inject(tabId, provider);
-  if (fresh && provider === 'claude') await sendToTab(tabId, { type: 'bl-reset' });
-
-  requests.set(id, port);
-  port.postMessage({ type: 'status', text: provider === 'chatgpt' ? 'Sending to ChatGPT' : 'Sending to Claude' });
-
-  const sent = await sendToTab(tabId, { type: 'bl-ask', id, prompt, model });
-  if (!sent) {
-    requests.delete(id);
-    throw new Error('The provider page did not answer. Reload the tab and try again.');
-  }
-  return id;
-};
+// One contract for both providers. The panel sends { type: 'ask', provider, prompt, model }
+// and gets back delta, then done or error. ChatGPT goes to the local companion, Claude to
+// its own page. Tools never see which one answered.
 
 /** The open forum tab, and the API calls it makes on the extension's behalf. */
 const FORUM_ORIGINS = ['https://lowendtalk.com', 'https://lowendspirit.com'];
@@ -247,10 +137,130 @@ const forumApi = async (path) => {
   return payload.data;
 };
 
+/** Pages the site delivers whole: inbox, bookmarks, directory, leaderboard.
+ *  Fetched in the forum tab with its session, and read as text. No navigation. */
+const forumPage = async (path) => {
+  if (!/^\/[A-Za-z0-9\-._~/?=&%+,]*$/.test(String(path || ''))) throw new Error('Not a forum page path.');
+  const tab = await forumTab();
+  if (!tab?.id) throw new Error('No forum tab in this window. Open lowendtalk.com or lowendspirit.com once, then again.');
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    args: [path],
+    func: async (target) => {
+      try {
+        const response = await fetch(target, { credentials: 'include', cache: 'no-store', headers: { accept: 'text/html' } });
+        const html = await response.text();
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const main = doc.querySelector('.Frame-content, #main, main, body');
+        const clone = main.cloneNode(true);
+        // Navigation, ads and images are not content.
+        clone.querySelectorAll('script, style, nav, header, footer, .Ads, .Ad, iframe, img, noscript').forEach((node) => node.remove());
+        return { status: response.status, url: response.url, text: (clone.textContent || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim() };
+      } catch (error) {
+        return { status: 0, error: String(error) };
+      }
+    },
+  });
+  const payload = result?.result;
+  if (!payload) throw new Error('The forum tab did not answer.');
+  if (payload.error) throw new Error(payload.error);
+  if (payload.status >= 400) throw new Error(`The forum returned ${payload.status} for ${path}.`);
+  return payload;
+};
+
+/** Claude: one hidden page, reused, never focused. An existing Claude tab is used in place,
+ *  so the assistant never moves it or opens a second one. */
+const claudeTab = async () => {
+  const origin = CLAUDE_ORIGIN;
+  const tabs = await chrome.tabs.query({ url: `${origin}/*` });
+  const ready = tabs.find((tab) => tab.status === 'complete') || tabs[0];
+  if (ready?.id) return ready.id;
+  const tab = await chrome.tabs.create({ url: `${origin}/`, active: false });
+  return tab.id;
+};
+
+const waitReady = async (tabId, origin, timeout = 45000) => {
+  const until = Date.now() + timeout;
+  while (Date.now() < until) {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (tab?.status === 'complete' && String(tab.url || '').startsWith(origin)) return tab;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  throw new Error('Claude did not finish loading. Open claude.ai once, then try again.');
+};
+
+const inject = async (tabId) => {
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['page/claude.js'] });
+  } catch (error) {
+    throw new Error(`Could not reach the Claude page. ${error.message}`);
+  }
+};
+
+/** id -> the panel port that started the request. */
+const requests = new Map();
+const modelRequests = new Map();
+
+const sendToTab = async (tabId, message) => {
+  try {
+    return await chrome.tabs.sendMessage(tabId, message);
+  } catch {
+    return null;
+  }
+};
+
+const listModels = async (port, provider) => {
+  if (provider === 'chatgpt') {
+    const live = await companion('/models');
+    port.postMessage({ type: 'models', models: live?.models || [], error: live?.error });
+    return;
+  }
+
+  const tabId = await claudeTab();
+  await waitReady(tabId, CLAUDE_ORIGIN);
+  await inject(tabId);
+
+  const id = crypto.randomUUID();
+  modelRequests.set(id, port);
+  const sent = await sendToTab(tabId, { type: 'bl-models', id });
+  if (!sent) {
+    modelRequests.delete(id);
+    port.postMessage({ type: 'models', models: [], error: 'The Claude page did not answer. Reload claude.ai and try again.' });
+  }
+};
+
+const askProvider = async (port, { provider, prompt, model }) => {
+  const id = crypto.randomUUID();
+
+  if (provider === 'chatgpt') {
+    port.postMessage({ type: 'status', text: 'Asking ChatGPT' });
+    const live = await companion('/ask', { prompt, model });
+    if (live?.text) {
+      port.postMessage({ type: 'done', text: live.text, usage: live.usage });
+      return null;
+    }
+    port.postMessage({ type: 'error', message: live?.error || 'The ChatGPT companion is not running. Start it with: node companion/openai.mjs' });
+    return null;
+  }
+
+  const tabId = await claudeTab();
+  await waitReady(tabId, CLAUDE_ORIGIN);
+  await inject(tabId);
+
+  requests.set(id, port);
+  port.postMessage({ type: 'status', text: 'Asking Claude' });
+
+  const sent = await sendToTab(tabId, { type: 'bl-ask', id, prompt, model });
+  if (!sent) {
+    requests.delete(id);
+    throw new Error('The Claude page did not answer. Reload claude.ai and try again.');
+  }
+  return id;
+};
+
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'bl-ai') return;
   let current = null;
-  port.__clearCurrent = () => { current = null; };
 
   port.onMessage.addListener((message) => {
     if (message?.type === 'ask') {
@@ -271,23 +281,18 @@ chrome.runtime.onConnect.addListener((port) => {
       const id = current;
       current = null;
       requests.delete(id);
-      if (id !== 'pending') {
-        findTab(ORIGINS[message.provider || 'chatgpt'])
-          .then((tab) => tab && sendToTab(tab.id, { type: 'bl-cancel', id }))
+      if (id !== 'pending' && id !== null) {
+        claudeTab()
+          .then((tabId) => sendToTab(tabId, { type: 'bl-cancel', id }))
           .catch(() => {});
       }
       port.postMessage({ type: 'done', text: '', cancelled: true });
       return;
     }
     if (message?.type === 'reset') {
-      const origin = ORIGINS[message.provider];
-      if (!origin) return;
-      findTab(origin)
-        .then((tab) => {
-          if (!tab) return;
-          if (message.provider === 'chatgpt') chrome.tabs.update(tab.id, { url: `${origin}/` });
-          else sendToTab(tab.id, { type: 'bl-reset' });
-        })
+      // ChatGPT holds no state in the companion, so only Claude needs a reset.
+      claudeTab()
+        .then((tabId) => sendToTab(tabId, { type: 'bl-reset' }))
         .catch(() => {});
       return;
     }
@@ -344,21 +349,26 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return true;
   }
 
-  // Streaming messages from a provider tab.
+  if (message?.type === 'bl-forum-page') {
+    forumPage(message.path)
+      .then((result) => respond(result))
+      .catch((error) => respond({ error: error.message }));
+    return true;
+  }
+
+  // Streaming messages from the Claude page.
   if (message?.type?.startsWith('bl-delta') || message?.type === 'bl-done' || message?.type === 'bl-error') {
     const port = requests.get(message.id);
     if (!port) return false;
     try {
       if (message.type === 'bl-delta') port.postMessage({ type: 'delta', text: message.text });
       if (message.type === 'bl-done') {
-        port.postMessage({ type: 'done', text: message.text, usage: message.usage, conversationId: message.conversationId });
+        port.postMessage({ type: 'done', text: message.text, usage: message.usage });
         requests.delete(message.id);
-        port.__clearCurrent?.();
       }
       if (message.type === 'bl-error') {
         port.postMessage({ type: 'error', message: message.message });
         requests.delete(message.id);
-        port.__clearCurrent?.();
       }
     } catch {
       requests.delete(message.id);

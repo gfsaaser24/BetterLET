@@ -1,38 +1,64 @@
-# LowEndTalk API v2
+# LowEndTalk: data sources
 
-Live shapes, read in the browser. Every call is a GET from inside an open forum tab,
-with the tab's own session. The extension never calls these from a worker.
+Measured by navigating the site signed in and recording what each page requests.
+Ads, images, fonts and script files are left out.
 
-Base: `https://lowendtalk.com` (LowEndSpirit runs the same software at `https://lowendspirit.com`).
+## The finding
 
-## Confirmed
+The site's pages are delivered whole by the server. They do **not** fetch their content from the JSON API.
+Across discussions, categories, threads, profiles, search, inbox, bookmarks, the provider
+directory, the leaderboard and the account pages, the site made only these API calls:
+
+| Call | Made when |
+| --- | --- |
+| `POST /api/v2/tick` | every page load |
+| `POST /notifications/inform` | every page load |
+| `GET /api/v2/notification-preferences/schema` | offers and preferences pages |
+| `GET /api/v2/notification-preferences/{userID}` | offers and preferences pages |
+| `GET /api/v2/config?select=profile.editEmails,password.minLength` | profile edit |
+| `GET /api/v2/users/{me}/?expand[]=all` | profile edit |
+| `GET /api/v2/users/{me}/time-zone` | profile edit |
+| `GET /api/v2/locales` | preferences page |
+| `POST /plugin/tiles` | inbox, a ping |
+
+So there are two kinds of source, and the assistant has a kind of tool for each.
+
+## Source 1: the JSON API
+
+Thread data is not on the API's callers' list above, but the API serves it directly when asked.
+Every call runs inside the signed-in forum tab, same origin.
 
 | Path | Returns |
 | --- | --- |
-| `/api/v2/discussions?limit=20&page=1` | Array of discussions. `discussionID`, `name`, `body` (HTML), `dateInserted`, `insertUser`, `countComments` |
-| `/api/v2/discussions/{id}` | One discussion. Same fields, `body` is the whole first post |
-| `/api/v2/comments?discussionID={id}&limit=10` | Array of comments. `commentID`, `discussionID`, `name`, `body`, `dateInserted`, `insertUser` |
-| `/api/v2/search?query=2GB&limit=50&sort=-dateInserted` | Array of hits. `recordType`, `body`, `bodyPlainText`, `recordID`, `name`, `url`, `dateInserted`, `discussionID` |
-| `/api/v2/categories?limit=20` | Array of categories. `categoryID`, `name`, `description`, `urlcode`, `url`, `countDiscussions`, `countComments` |
-| `/api/v2/users/{id}` | One user. `userID`, `name`, `points`, `dateInserted`, `dateLastActive`, `countDiscussions`, `countComments`, `countVisits`, `banned`, `private` |
+| `/api/v2/discussions?limit=&page=` | discussions, each with the whole first post |
+| `/api/v2/discussions/{id}` | one discussion |
+| `/api/v2/comments?discussionID=&limit=&page=` | a thread's comments |
+| `/api/v2/search?query=&limit=&sort=-dateInserted` | post hits, with `bodyPlainText` and `dateInserted` |
+| `/api/v2/categories?limit=100` | categories with counts |
+| `/api/v2/users/{id}` | one member |
+| `/api/v2/users?name=&limit=` | find a member by name |
+| `/api/v2/users/{id}/discussions` | a member's threads |
+| `/api/v2/users/{id}/comments` | a member's comments |
 
-## Not found
+Not present on this install: `/api/v2/openapi/v3`, `/api/v2/site`, `/api/v2/tags`, `/api/v2/profile`.
+`/api/v2/discussions/{id}/participants` is not present either.
 
-`/api/v2/site`, `/api/v2/tags`, `/api/v2/profile`, `/api/v2/discussions/{id}/participants` return 404.
+## Source 2: pages delivered whole
 
-## Parameters seen
+These have no API call of their own. They are fetched in the forum tab with its session,
+and read as text. Navigation, ads and images are removed before the text is returned.
 
-- `limit`, `page` — paging, server-capped.
-- `sort` — `-dateInserted` for newest first.
-- `query` — search term.
-- `discussionID` — comments for one thread.
+| Page | Holds |
+| --- | --- |
+| `/messages/inbox` | sender, first line, message count, date |
+| `/messages/{id}` | one conversation |
+| `/discussions/bookmarked` | the member's bookmarks |
+| `/providers` | the provider directory: 748 providers, verified, representative, offers, votes |
+| `/leaderboard` | most thanked members, and top offers with votes |
 
-## Body format
+## Rules
 
-`body` is HTML. `search` also returns `bodyPlainText`, which is cleaner.
-The extension converts HTML with `htmlToText` and collects image URLs with `htmlImages`.
-
-## Access
-
-The extension tool `forum_api` takes one of these paths. It is GET only, `/api/v2/` only,
-and refuses `authenticate`, `tokens` and `sessions`.
+- A page that is not a thread adds a view or marks a thread read when it is fetched signed in.
+  The page tools are only used when the person asks for that page.
+- `/notifications` and `/discussions/unread` return 404 at those addresses. The notification
+  list is a flyout on every page, not its own address.
