@@ -8,6 +8,26 @@ export const escapeHTML = (value) =>
 
 export const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
+/** The API returns HTML. This turns it into readable text for the model. */
+export const htmlToText = (html) => {
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  doc.querySelectorAll('br').forEach((node) => node.replaceWith('\n'));
+  doc.querySelectorAll('p, li, h1, h2, h3, h4, div, tr').forEach((node) => node.append('\n'));
+  return (doc.body?.textContent || '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+};
+
+export const htmlImages = (html) => {
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  return [...doc.querySelectorAll('img[src]')]
+    .map((img) => img.getAttribute('src'))
+    .filter((src) => /^https?:\/\//.test(src || ''))
+    .filter((src) => !/emoji|vanillicon|gravatar/.test(src))
+    .slice(0, 12);
+};
+
 /** A tiny, safe Markdown renderer. Text is escaped before any tag is added. */
 export function renderMarkdown(source) {
   const blocks = [];

@@ -192,23 +192,59 @@ const askProvider = async (port, { provider, prompt, fresh, model }) => {
   return id;
 };
 
-/** Reads the page open in this window. No request, no new tab. */
+/** The open forum tab, and the API calls it makes on the extension's behalf. */
 const FORUM_ORIGINS = ['https://lowendtalk.com', 'https://lowendspirit.com'];
 
+const forumTab = async () => {
+  const isForum = (tab) => FORUM_ORIGINS.some((origin) => String(tab.url || '').startsWith(origin));
+  const tabs = await chrome.tabs.query({ lastFocusedWindow: true }).catch(() => []);
+  return tabs.find((tab) => tab.active && isForum(tab))
+    || tabs.find((tab) => tab.status === 'complete' && isForum(tab))
+    || null;
+};
+
 const openPage = async () => {
-  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  if (!tab?.id) throw new Error('No active tab.');
-  const url = String(tab.url || '');
-  if (!FORUM_ORIGINS.some((origin) => url.startsWith(origin))) {
-    throw new Error('Open lowendtalk.com or lowendspirit.com in this window, then ask again.');
-  }
+  const tab = await forumTab();
+  if (!tab?.id) throw new Error('No forum tab in this window. Open lowendtalk.com or lowendspirit.com once, then ask again.');
   const [result] = await chrome.scripting.executeScript({
     target: { tabId: tab.id },
     func: () => ({ url: location.href, html: document.documentElement.outerHTML }),
   });
   const page = result?.result;
-  if (!page?.html) throw new Error('The page did not answer. Reload it, then ask again.');
+  if (!page?.html) throw new Error('The forum tab did not answer. Reload it, then ask again.');
   return page;
+};
+
+const forumApi = async (path) => {
+  if (!String(path || '').startsWith('/api/v2/')) throw new Error('Not a forum API path.');
+  const tab = await forumTab();
+  if (!tab?.id) throw new Error('No forum tab in this window. Open lowendtalk.com or lowendspirit.com once, then ask again.');
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    args: [path],
+    func: async (target) => {
+      try {
+        const response = await fetch(target, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { accept: 'application/json' },
+        });
+        const text = await response.text();
+        if (!response.ok) return { status: response.status, error: text.slice(0, 200) };
+        try {
+          return { status: response.status, data: JSON.parse(text) };
+        } catch {
+          return { status: response.status, error: 'The forum did not send JSON.' };
+        }
+      } catch (error) {
+        return { status: 0, error: String(error) };
+      }
+    },
+  });
+  const payload = result?.result;
+  if (!payload) throw new Error('The forum tab did not answer.');
+  if (payload.error) throw new Error(payload.error);
+  return payload.data;
 };
 
 chrome.runtime.onConnect.addListener((port) => {
@@ -297,6 +333,13 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message?.type === 'bl-open-page') {
     openPage()
       .then((result) => respond(result))
+      .catch((error) => respond({ error: error.message }));
+    return true;
+  }
+
+  if (message?.type === 'bl-forum-api') {
+    forumApi(message.path)
+      .then((data) => respond({ data }))
       .catch((error) => respond({ error: error.message }));
     return true;
   }

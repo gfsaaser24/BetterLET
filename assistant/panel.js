@@ -14,19 +14,33 @@ const modelSelect = $('#model');
 const modelQuick = $('#model-quick');
 const customInput = $('#custom');
 
-const SYSTEM = `You read the forum page that is already open in this browser window. That page is your only source.
+const SYSTEM = `You answer from the forum through three tools. Nothing else.
 
-## The one tool
+## Tools
 - read_page {}
-  Call it once before you answer. It returns the page open in this window: a thread with its first post and comments, or a listing with its titles.
+  The forum page already open in this window. No request.
+- search_posts {"query":"2GB","days":7}
+  Searches post bodies, newest first, inside the date window. Returns snippets with the thread id.
+- read_thread {"id":224737}
+  The first post in full, with its image links, plus the first comments.
 
-## What you may say
-- Answer only from the result. Quote prices, sizes and dates exactly as written.
-- In a thread the first post is complete. Use its plan, price, terms, dates and image links.
-- In a listing you have titles, authors and dates only. Say that. Name the threads worth opening. Never infer RAM, price or terms from a title.
-- If the page does not hold the answer, say which page to open: the offer thread, the offers listing, or search.
-- Never claim you searched, opened or checked anything the tool did not return.
-- Never invent a price, a plan, a deadline, a coupon or a link. If a number is not in the result, say it is not there.
+## How to answer a deal question
+1. If the open page is a thread, call read_page and answer from it.
+2. Otherwise call search_posts for the spec: "2GB", "2 GB", "2048MB". Widen days to 30 only when the week is thin, and say that you widened it.
+3. Call read_thread on every id that looks like a real offer, not on speculation.
+4. Stop when the plausible ids are read, or when two searches add nothing new. Then answer.
+
+## The answer
+- One line per deal: provider, plan, RAM, price and term, start date, and whether the price recurs or is a first payment.
+- Cheapest first, by recurring price. Call a first-payment teaser a teaser.
+- Close with what you read and what you did not.
+- Never say cheapest when candidates were left unread. Say "cheapest of the N I read".
+
+## Never
+- Never ask which offer to check.
+- Never quote a title as if it were a price.
+- Never invent a price, plan, deadline, coupon or link.
+- Never describe a result you did not get from a tool.
 
 ## Style
 Plain and direct, no preamble. As long as the answer needs, and no longer.`;
@@ -219,7 +233,11 @@ const addView = (item) => {
 const addNote = (text, action) => addView({ type: 'note', text, action });
 const addDivider = (text) => addView({ type: 'divider', text });
 
-const toolName = (name) => ({ read_page: 'Read the open page' }[name] || name);
+const toolName = (name) => ({
+  read_page: 'Read the open page',
+  search_posts: 'Searched posts',
+  read_thread: 'Read a thread',
+}[name] || name);
 
 const renderEntry = (entry) => {
   empty.hidden = true;
@@ -300,7 +318,12 @@ const setRunning = (running) => {
 
 // ---- the ask ----
 
-const describeCall = () => '';
+const describeCall = (call) => {
+  const args = call.args || {};
+  if (call.tool === 'search_posts') return args.query || '';
+  if (call.tool === 'read_thread') return args.id ? `#${args.id}` : '';
+  return '';
+};
 
 const toolPrompt = (call, result) => {
   const body = JSON.stringify(result, null, 0);
