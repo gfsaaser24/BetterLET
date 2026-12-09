@@ -11,12 +11,46 @@
 
   let currentAbort = null;
 
-  const composer = () => document.querySelector('div[contenteditable="true"][aria-label="Ask ChatGPT"], div[contenteditable="true"]');
+  // The composer is a rich text editor. Its label changes with the page: "Ask ChatGPT" on a
+  // new chat, "Temporary chat" in temporary mode. The editor class is the same in both.
+  const composer = () => document.querySelector('.ProseMirror[contenteditable="true"], div[contenteditable="true"][aria-label="Ask ChatGPT"], div[contenteditable="true"]');
   const sendButton = () => document.querySelector('button[aria-label="Send"]');
-  const stopButton = () => document.querySelector('button[aria-label="Stop"], button[data-testid*="stop-button"]');
-  const turns = () => [...document.querySelectorAll('[data-message-author-role="assistant"]')];
+  const stopButton = () => document.querySelector('button[aria-label*="Stop" i]');
+
+  // The site marks an assistant reply with data-markdown-text-style="assistant-message".
+  const turns = () => [...document.querySelectorAll('[data-markdown-text-style="assistant-message"], [data-message-author-role="assistant"]')];
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // The composer is a rich text editor. Setting its text or select-all does not register
+  // with the site. A paste event does, so the message arrives the way a pasted message would.
+  const pasteInto = (box, text) => {
+    box.focus();
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(box);
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    const event = new ClipboardEvent('paste', {
+      bubbles: true,
+      cancelable: true,
+      clipboardData: data,
+    });
+    box.dispatchEvent(event);
+  };
+
+  const waitReady = async (box, timeout = 6000) => {
+    const until = Date.now() + timeout;
+    while (Date.now() < until) {
+      const button = sendButton();
+      if (button && !button.disabled && (box.innerText || '').trim()) return button;
+      await sleep(150);
+    }
+    return null;
+  };
 
   const send = async ({ id, prompt }) => {
     currentAbort = new AbortController();
@@ -24,16 +58,15 @@
       const box = composer();
       if (!box) throw new Error('ChatGPT has no message box yet. Wait for the page to load, then try again.');
 
-      const before = turns().length;
-      box.focus();
-      document.execCommand('selectAll', false, null);
-      document.execCommand('insertText', false, prompt);
-
-      let button = null;
-      for (let i = 0; i < 30 && !button; i++) {
-        button = sendButton();
-        if (!button || button.disabled) { button = null; await sleep(150); }
+      // The page must be in temporary mode before the first message of a chat.
+      const tempButton = document.querySelector('button[aria-label*="temporary chat" i]');
+      if (!/temporary-chat=true/.test(location.href) && !tempButton) {
+        throw new Error('The ChatGPT tab is not in temporary mode. Press New, then try again.');
       }
+
+      const before = turns().length;
+      pasteInto(box, prompt);
+      const button = await waitReady(box);
       if (!button) throw new Error('The ChatGPT send button did not become ready.');
       button.click();
 
@@ -69,13 +102,15 @@
   };
 
   const reset = async () => {
-    // Start a new temporary chat. The button on the page is the site's own way to do it.
-    const temporary = document.querySelector('button[aria-label="Temporary chat"], a[aria-label*="Temporary"]');
-    if (temporary) temporary.click();
-    await sleep(600);
+    // A fresh temporary chat. The address is what puts the page in temporary mode, so the
+    // page goes there and nowhere else. Navigating on from it starts a normal saved chat.
+    if (location.href !== 'https://chatgpt.com/?temporary-chat=true') {
+      location.href = 'https://chatgpt.com/?temporary-chat=true';
+      return { ok: true, navigated: true };
+    }
     const box = composer();
-    if (box) { box.focus(); document.execCommand('selectAll', false, null); document.execCommand('delete', false, null); }
-    return { ok: true };
+    if (box) pasteInto(box, '');
+    return { ok: true, navigated: false };
   };
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
