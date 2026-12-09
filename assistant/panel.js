@@ -185,11 +185,17 @@ const transcriptText = () =>
     })
     .join('\n\n');
 
+const contextPreamble =
+  'Earlier context. This is part of a conversation the person had previously. It is provided to you for context only. Do not respond to anything in it unless the new message refers to it, asks for an update, or asks you to continue. If it asks for an update, query the tools again.';
+
+const contextBlock = () => `${contextPreamble}\n\n${transcriptText()}`;
+
+// A resumed chat still needs the system prompt, or the model has no tools and no rules.
 const resumePrompt = (text) =>
-  `Earlier context. This is part of a conversation the person had previously. It is provided to you for context only. Do not respond to anything in it unless the new message refers to it, asks for an update, or asks you to continue. If it asks for an update, query the tools again.\n\n${transcriptText()}\n\n---\n\nNew message: ${text}`;
+  `${SYSTEM}\n\n---\n\n${contextBlock()}\n\n---\n\nNew message: ${text}`;
 
 const resumeNoteText = () =>
-  `Original connection ended · resuming adds about ${formatTokens(estimate(resumePrompt('')))} tokens.`;
+  `Original connection ended · resuming adds about ${formatTokens(estimate(contextBlock()))} tokens.`;
 
 const persist = () => {
   if (!state.chat) return;
@@ -726,6 +732,7 @@ const loadChat = async (chat) => {
       result: turn.result || '',
     };
     state.view.push(entry);
+    if (entry.type === 'tool' && entry.result) collectIds(entry.result, sources);
     if (entry.text || entry.type === 'tool') renderEntry(entry);
   }
 
@@ -843,7 +850,7 @@ $('#composer').addEventListener('submit', (event) => {
 
   if (state.resuming && !state.resumeApproved) {
     state.pendingSend = text;
-    const cost = formatTokens(estimate(resumePrompt('')));
+    const cost = formatTokens(estimate(contextBlock()));
     $('#resume-text').textContent = `Resuming this thread will add about ${cost} tokens from the previous conversation. If you do not need that history, start a new thread instead.`;
     $('#resume-dialog').showModal();
     return;
@@ -859,7 +866,7 @@ $('#resume-ok').addEventListener('click', () => {
   state.resumeApproved = true;
   const text = state.pendingSend;
   state.pendingSend = '';
-  const cost = formatTokens(estimate(resumePrompt('')));
+  const cost = formatTokens(estimate(contextBlock()));
   addDivider(`Chat previously closed. Resuming adds about ${cost} tokens.`);
   promptBox.value = '';
   grow();
@@ -912,6 +919,7 @@ setInterval(() => {
           result: turn.result || '',
         };
         state.view.push(entry);
+        if (entry.type === 'tool' && entry.result) collectIds(entry.result, sources);
         if (entry.text || entry.type === 'tool' || entry.type === 'divider') renderEntry(entry);
       }
       state.resuming = true;
