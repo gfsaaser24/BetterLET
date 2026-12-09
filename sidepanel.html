@@ -131,6 +131,15 @@
         </div>
         <p class="hint" style="margin-top:-8px">Reopening brings back the earlier conversation. Sending a message in it resends that history, which costs tokens. The panel says how many before it sends.</p>
 
+        <div class="field">
+          <label for="chatgpt-mode">How ChatGPT is asked</label>
+          <select id="chatgpt-mode">
+            <option value="companion">Sign in with ChatGPT (official)</option>
+            <option value="temporary">Temporary chat in a background tab</option>
+          </select>
+          <p class="hint">The official sign-in sends each message on its own, so a long chat resends its history every round. The temporary chat keeps one conversation open in a background tab, which sends less. Neither one appears in your ChatGPT history.</p>
+        </div>
+
         <div class="actions">
           <button type="button" class="ghost" id="refresh">Refresh models</button>
           <button type="button" class="ghost" id="new-chat">New chat</button>

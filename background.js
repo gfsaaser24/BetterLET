@@ -179,6 +179,38 @@ const claudeTab = async () => {
   return tab.id;
 };
 
+const CHATGPT_ORIGIN = 'https://chatgpt.com';
+
+/** ChatGPT temporary mode: one background tab, opened once and reused.
+ *  An existing ChatGPT tab is used in place, so a second one is never opened. */
+const chatgptTab = async () => {
+  const tabs = await chrome.tabs.query({ url: `${CHATGPT_ORIGIN}/*` });
+  const ready = tabs.find((tab) => tab.status === 'complete') || tabs[0];
+  if (ready?.id) return ready.id;
+  const tab = await chrome.tabs.create({ url: `${CHATGPT_ORIGIN}/?temporary-chat=true`, active: false });
+  return tab.id;
+};
+
+const injectChatgpt = async (tabId) => {
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['page/chatgpt.js'] });
+  } catch (error) {
+    throw new Error(`Could not reach the ChatGPT page. ${error.message}`);
+  }
+};
+
+const sendViaTab = async (port, tabId, message) => {
+  const id = crypto.randomUUID();
+  requests.set(id, port);
+  port.postMessage({ type: 'status', text: message.status || 'Sending' });
+  const sent = await sendToTab(tabId, { ...message, id });
+  if (!sent) {
+    requests.delete(id);
+    throw new Error('The page did not answer. Reload it and try again.');
+  }
+  return id;
+};
+
 const waitReady = async (tabId, origin, timeout = 45000) => {
   const until = Date.now() + timeout;
   while (Date.now() < until) {
@@ -229,8 +261,17 @@ const listModels = async (port, provider) => {
   }
 };
 
-const askProvider = async (port, { provider, prompt, model }) => {
+const askProvider = async (port, { provider, prompt, model, mode }) => {
   const id = crypto.randomUUID();
+
+  // ChatGPT temporary mode: the message goes through the page's own composer, so the
+  // site makes the request and the temporary chat stays open between messages.
+  if (provider === 'chatgpt' && mode === 'temporary') {
+    const tabId = await chatgptTab();
+    await waitReady(tabId, CHATGPT_ORIGIN);
+    await injectChatgpt(tabId);
+    return sendViaTab(port, tabId, { type: 'bl-ask', prompt, status: 'Asking ChatGPT' });
+  }
 
   if (provider === 'chatgpt') {
     port.postMessage({ type: 'status', text: 'Asking ChatGPT' });
@@ -282,7 +323,12 @@ chrome.runtime.onConnect.addListener((port) => {
       current = null;
       requests.delete(id);
       if (id !== 'pending' && id !== null) {
+        // The cancel goes to whichever page is holding the request. A page with no
+        // request for that id ignores it.
         claudeTab()
+          .then((tabId) => sendToTab(tabId, { type: 'bl-cancel', id }))
+          .catch(() => {});
+        chatgptTab()
           .then((tabId) => sendToTab(tabId, { type: 'bl-cancel', id }))
           .catch(() => {});
       }
@@ -290,8 +336,11 @@ chrome.runtime.onConnect.addListener((port) => {
       return;
     }
     if (message?.type === 'reset') {
-      // ChatGPT holds no state in the companion, so only Claude needs a reset.
+      // Claude keeps one page and ChatGPT keeps a temporary chat, so both are told to start over.
       claudeTab()
+        .then((tabId) => sendToTab(tabId, { type: 'bl-reset' }))
+        .catch(() => {});
+      chatgptTab()
         .then((tabId) => sendToTab(tabId, { type: 'bl-reset' }))
         .catch(() => {});
       return;

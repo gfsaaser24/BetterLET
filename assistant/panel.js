@@ -89,6 +89,9 @@ const state = {
     // Which provider the panel opens on, and whether the last chat comes back.
     openWith: 'claude',
     reopen: 'off',
+    // How ChatGPT is asked. "companion" is the official sign-in. "temporary" uses the
+    // ChatGPT site in a background tab, where a temporary chat stays open between messages.
+    chatgptMode: 'companion',
   },
   models: { claude: [], chatgpt: [] },
   claudeLive: false,
@@ -177,7 +180,7 @@ const markStatus = (on) => {
 const pageTurn = (prompt, onDelta) =>
   new Promise((resolve, reject) => {
     pending = { onDelta, resolve, reject };
-    post({ type: 'ask', provider: state.provider, prompt, model: currentModel() });
+    post({ type: 'ask', provider: state.provider, prompt, model: currentModel(), mode: state.settings.chatgptMode });
   });
 
 const currentModel = () => {
@@ -679,6 +682,13 @@ async function refresh(force) {
       markStatus(live);
       setStatus(live ? 'Claude is ready' : 'Open claude.ai and sign in once');
       paintModels();
+    } else if (state.settings.chatgptMode === 'temporary') {
+      // In temporary mode the page's own model is used, so the companion is not needed.
+      state.models.chatgpt = [{ id: '', name: 'The model chosen in the ChatGPT tab' }];
+      state.settings.model.chatgpt = '';
+      markStatus(true);
+      setStatus('ChatGPT runs in a background tab');
+      paintModels();
     } else {
       const list = await requestModels('chatgpt');
       const live = Boolean(list.length);
@@ -740,6 +750,7 @@ const load = async () => {
   $('#gap').value = String(state.settings.gap ?? 1200);
   $('#open-with').value = state.settings.openWith === 'chatgpt' ? 'chatgpt' : 'claude';
   $('#reopen').value = state.settings.reopen === 'on' ? 'on' : 'off';
+  $('#chatgpt-mode').value = state.settings.chatgptMode === 'temporary' ? 'temporary' : 'companion';
 };
 
 // ---- events ----
@@ -924,6 +935,11 @@ $('#open-with').addEventListener('change', (event) => {
 
 $('#reopen').addEventListener('change', (event) => {
   state.settings.reopen = event.target.value === 'on' ? 'on' : 'off';
+  save();
+});
+
+$('#chatgpt-mode').addEventListener('change', (event) => {
+  state.settings.chatgptMode = event.target.value === 'temporary' ? 'temporary' : 'companion';
   save();
 });
 
