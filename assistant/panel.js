@@ -520,9 +520,32 @@ async function ask(text) {
       row.result = JSON.stringify(toolResult, null, 2);
       row.node.querySelector('pre').textContent = row.result;
 
-      // Every call carries the rules, the earlier turns and each tool result so far.
-      // That way both providers run the same loop, with or without a conversation behind them.
-      scratch += `\n\nTool result for ${call.tool}:\n${JSON.stringify(toolResult)}\n\nAnswer if you have enough, or call one more tool.`;
+      // Every call carries the rules and the earlier turns. Tool results are handled by size:
+      // the newest one goes out in full, older ones are reduced to their key lines, so a
+      // long first post is never buried under the results that came before it.
+      const full = JSON.stringify(toolResult);
+      const brief = (result) => {
+        if (result?.post) {
+          return JSON.stringify({
+            id: result.id,
+            title: result.title,
+            author: result.author,
+            started: result.started,
+            url: result.url,
+            post: String(result.post).slice(0, 1400),
+          });
+        }
+        if (result?.hits) return JSON.stringify({ hits: result.hits.slice(0, 6), note: result.note });
+        return JSON.stringify(result).slice(0, 1200);
+      };
+
+      scratch = scratch
+        .replace(/Tool result for (\w+):\n([\s\S]*?)(?=\n\nAnswer if you have enough)/g, (match, tool, body) => {
+          let parsed;
+          try { parsed = JSON.parse(body); } catch { return match; }
+          return `Earlier result for ${tool} (shortened):\n${brief(parsed)}`;
+        });
+      scratch += `\n\nTool result for ${call.tool}:\n${full}\n\nAnswer if you have enough, or call one more tool.`;
       prompt = `${SYSTEM}\n\n---\n\n${earlier ? `${earlier}\n\n---\n\n` : ''}New message: ${text}${scratch}`;
       state.history.push({ role: 'assistant', content: reply });
       state.history.push({ role: 'user', content: prompt });

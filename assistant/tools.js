@@ -148,7 +148,8 @@ const tools = {
     return {
       path,
       bytes: json.length,
-      json: json.length > 14000 ? `${json.slice(0, 14000)}…` : json,
+      // Whole for a single record, trimmed only for a long list.
+      json: json.length > 40000 ? `${json.slice(0, 40000)}…` : json,
     };
   },
 };
