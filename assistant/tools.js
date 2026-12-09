@@ -1,6 +1,6 @@
-// Reads LowEndTalk and LowEndSpirit through their own JSON API (Vanilla v2),
-// called from inside the open forum tab. One page, no new tab, no HTML guessing.
-import { parseList, parseThread } from './parse.js';
+// The LowEndTalk and LowEndSpirit toolkit. Every call runs inside the forum tab that is
+// already open in this window, through the site's own JSON API, with the user's session.
+// Nothing is truncated. A thread is returned whole.
 import { htmlToText, htmlImages } from './util.js';
 
 const SITES = {
@@ -9,148 +9,229 @@ const SITES = {
 };
 
 const siteOf = (args) => SITES[args?.site === 'les' ? 'les' : 'let'];
+const idOf = (value) => Number(String(value ?? '').match(/\d+/)?.[0]) || 0;
 
 const api = async (path) => {
   const result = await chrome.runtime.sendMessage({ type: 'bl-forum-api', path });
   if (!result) throw new Error('The assistant worker did not answer.');
-  if (result.error) throw new Error(String(result.error).slice(0, 180));
+  if (result.error) throw new Error(String(result.error).slice(0, 200));
   return result.data;
 };
 
-const kindOf = (url) => {
-  if (/\/discussion\/\d+/.test(url)) return 'thread';
-  if (/\/categories|\/discussions|\/p\d+/.test(url)) return 'list';
-  return 'other';
-};
+const records = (data) => (Array.isArray(data) ? data : []);
 
-const records = (data) => (Array.isArray(data) ? data : data?.records || data?.data || []);
-
-// Kept so the settings panel still loads.
+// Kept so the settings panel still loads. No pacing: every call is a page the site makes anyway.
 export const setGap = () => {};
 
+const tokensOf = (text) => Math.ceil(String(text || '').length / 4);
+
+// One thread, whole. The same shape from every tool that returns a thread.
+const wholeThread = async (site, discussion) => {
+  const id = Number(discussion.discussionID || discussion.id) || 0;
+  const body = discussion.body || '';
+  const text = htmlToText(body);
+  return {
+    site: site.name,
+    id,
+    url: `${site.base}/discussion/${id}`,
+    title: discussion.name || '',
+    author: discussion.insertUser?.name || discussion.insertUser?.login || '',
+    started: discussion.dateInserted || '',
+    post: text,
+    images: htmlImages(body),
+    tokens: tokensOf(text),
+  };
+};
+
 const tools = {
-  /** The page in this window, already loaded. Free: no request. */
+  /** The forum page open in this window. On a thread, the whole first post. */
   async read_page() {
     const opened = await chrome.runtime.sendMessage({ type: 'bl-open-page' });
     if (!opened) throw new Error('The assistant worker did not answer.');
     if (opened.error) throw new Error(opened.error);
 
-    const kind = kindOf(opened.url);
+    const id = idOf(String(opened.url || '').match(/\/discussion\/(\d+)/)?.[1] || ''));
+    const site = /lowendspirit\.com/.test(opened.url) ? SITES.les : SITES.let;
+    if (id) return wholeThread(site, await api(`/api/v2/discussions/${id}`));
 
-    if (kind === 'thread') {
-      const id = Number(opened.url.match(/discussion\/(\d+)/)?.[1]) || 0;
-      return tools.read_thread({ id });
-    }
-
-    if (kind === 'list') {
-      const list = parseList(opened.html, opened.url);
-      return {
-        kind: 'list',
-        url: opened.url,
-        threads: list.threads.slice(0, 40).map((thread) => ({
-          id: thread.id,
-          title: thread.title,
-          author: thread.author,
-          replies: thread.replies,
-          started: thread.startedAt || '',
-          lastAt: thread.lastAt,
-        })),
-        note: 'A listing holds titles only. Open a thread, or use read_thread with an id.',
-      };
-    }
-
-    return { kind: 'other', url: opened.url, note: 'This tab is not a forum page.' };
+    return {
+      url: opened.url,
+      note: 'This tab is not a thread. Open a thread, or call list_threads or search_posts.',
+    };
   },
 
-  /** Searches post bodies, newest first, inside the date window. */
+  /** Newest threads, or one category's. page is 1 based. */
+  async list_threads(args) {
+    const site = siteOf(args);
+    const page = idOf(args?.page) || 1;
+    const limit = Math.min(100, idOf(args?.limit) || 30);
+    const slug = String(args?.category || '').trim().replace(/^\/+|\/+$/g, '');
+    const base = slug ? `/api/v2/categories/${encodeURIComponent(slug)}/discussions` : '/api/v2/discussions';
+    const data = await api(`${base}?limit=${limit}&page=${page}`);
+    return {
+      site: site.name,
+      category: slug || 'all',
+      page,
+      threads: await Promise.all(records(data).map((item) => wholeThread(site, item))),
+    };
+  },
+
+  /** Searches post bodies. offers:true keeps the search to the Offers category. */
   async search_posts(args) {
+    const site = siteOf(args);
     const query = String(args?.query || '').trim();
     if (!query) throw new Error('search_posts needs a query.');
-    const days = Math.max(1, Math.min(365, Number(args?.days) || 7));
-    const category = String(args?.category || '').trim();
-    const offers = args?.offers === true || /offers/i.test(category);
-    const params = new URLSearchParams({ query, limit: '50', sort: '-dateInserted' });
-    if (offers) params.set('categoryID', '2');
-    const data = await api(`/api/v2/search?${params.toString()}`);
-    const cutoff = Date.now() - days * 86400000;
+    const days = Math.max(1, Math.min(3650, idOf(args?.days) || 7));
+    const params = new URLSearchParams({ query, limit: String(Math.min(100, idOf(args?.limit) || 50)), sort: '-dateInserted' });
+    if (args?.offers === true) params.set('categoryID', '2');
 
-    // One thread can have many hits. Keep the newest hit per thread, and say how many there were.
+    const cutoff = Date.now() - days * 86400000;
     const byThread = new Map();
-    for (const item of records(data)) {
+    for (const item of records(await api(`/api/v2/search?${params}`))) {
       if (item.dateInserted && Date.parse(item.dateInserted) < cutoff) continue;
-      const id = item.discussionID || 0;
+      const id = idOf(item.discussionID);
       if (!id) continue;
       const prior = byThread.get(id);
+      const text = item.bodyPlainText || htmlToText(item.body);
       if (!prior || String(item.dateInserted) > String(prior.at)) {
         byThread.set(id, {
-          discussionId: id,
+          id,
+          url: `${site.base}/discussion/${id}`,
           title: String(item.name || '').replace(/^Re:\s*/i, ''),
+          author: item.insertUser?.name || '',
           at: item.dateInserted || '',
-          text: (item.bodyPlainText || htmlToText(item.body)).slice(0, 500),
-          hits: prior ? prior.hits : 1,
+          post: text,
+          tokens: tokensOf(text),
+          hits: prior ? prior.hits + 1 : 1,
         });
       } else {
         prior.hits += 1;
       }
     }
+    return { site: site.name, query, days, results: [...byThread.values()] };
+  },
 
-    const hits = [...byThread.values()].slice(0, 15);
+  /** One thread by id: the entire first post, who posted it, when, the link and its size. */
+  async read_thread(args) {
+    const site = siteOf(args);
+    const id = idOf(args?.id);
+    if (!id) throw new Error('read_thread needs a thread id.');
+    return wholeThread(site, await api(`/api/v2/discussions/${id}`));
+  },
+
+  /** The comments of one thread, in order. */
+  async read_comments(args) {
+    const site = siteOf(args);
+    const id = idOf(args?.discussionId ?? args?.id);
+    if (!id) throw new Error('read_comments needs a thread id.');
+    const page = idOf(args?.page) || 1;
+    const limit = Math.min(100, idOf(args?.limit) || 30);
     return {
-      query,
-      days,
-      scope: offers ? 'Offers' : 'All categories',
-      hits,
-      note: hits.length
-        ? 'One snippet per thread. Call read_thread on the ids that look like offers. A snippet from a buyer is not an offer.'
-        : 'No post in this window matched. Try another spelling ("2GB", "2 GB", "2048MB"), or more days.',
+      site: site.name,
+      discussionId: id,
+      url: `${site.base}/discussion/${id}`,
+      page,
+      comments: records(await api(`/api/v2/comments?discussionID=${id}&limit=${limit}&page=${page}`)).map((c) => {
+        const text = htmlToText(c.body);
+        return {
+          id: c.commentID,
+          url: `${site.base}/discussion/comment/${c.commentID}#Comment_${c.commentID}`,
+          author: c.insertUser?.name || '',
+          at: c.dateInserted || '',
+          post: text,
+          tokens: tokensOf(text),
+        };
+      }),
     };
   },
 
-  /** One thread: the first post in full, its images, and the first comments. */
-  async read_thread(args) {
+  /** Every category with its counts. */
+  async categories(args) {
     const site = siteOf(args);
-    const id = Number(String(args?.id || '').match(/\d+/)?.[0]);
-    if (!id) throw new Error('read_thread needs a thread id.');
-
-    const thread = await api(`/api/v2/discussions/${id}`);
-    if (!thread?.name) throw new Error(`Thread ${id} did not come back.`);
-
-    const comments = await api(`/api/v2/comments?discussionID=${id}&limit=10`).catch(() => []);
-
     return {
       site: site.name,
-      id,
-      title: thread.name,
-      author: thread.insertUser?.name || '',
-      started: thread.dateInserted || '',
-      url: `${site.base}/discussion/${id}`,
-      post: htmlToText(thread.body),
-      images: htmlImages(thread.body),
-      comments: records(comments).slice(0, 10).map((comment) => ({
-        author: comment.insertUser?.name || '',
-        at: comment.dateInserted || '',
-        body: htmlToText(comment.body).slice(0, 500),
+      categories: records(await api(`/api/v2/categories?limit=100`)).map((c) => ({
+        id: c.categoryID,
+        name: c.name,
+        url: c.url,
+        slug: c.urlcode,
+        description: c.description || '',
+        threads: c.countDiscussions,
+        comments: c.countComments,
+        parent: c.parentCategoryID || null,
       })),
     };
   },
-  /** Any read-only API path, run in the open tab. GET only. */
+
+  /** One member by id or name. */
+  async read_user(args) {
+    const site = siteOf(args);
+    const name = String(args?.name || '').trim().replace(/^@/, '');
+    const id = idOf(args?.id);
+    if (!id && !name) throw new Error('read_user needs a name or an id.');
+    const found = id
+      ? await api(`/api/v2/users/${id}`)
+      : records(await api(`/api/v2/users?name=${encodeURIComponent(name)}&limit=5`)).find((u) => u.name?.toLowerCase() === name.toLowerCase());
+    if (!found) throw new Error(`No member named ${name}.`);
+    return {
+      site: site.name,
+      id: found.userID,
+      name: found.name,
+      url: found.url,
+      joined: found.dateInserted || '',
+      lastActive: found.dateLastActive || '',
+      threads: found.countDiscussions,
+      comments: found.countComments,
+      posts: found.countPosts,
+      visits: found.countVisits,
+      points: found.points,
+      banned: Boolean(found.banned),
+    };
+  },
+
+  /** A member's threads, newest first. */
+  async user_threads(args) {
+    const site = siteOf(args);
+    const id = idOf(args?.userId ?? args?.id);
+    if (!id) throw new Error('user_threads needs a user id.');
+    return {
+      site: site.name,
+      userId: id,
+      threads: await Promise.all(records(await api(`/api/v2/users/${id}/discussions?limit=${Math.min(100, idOf(args?.limit) || 30)}`)).map((item) => wholeThread(site, item))),
+    };
+  },
+
+  /** A member's comments, newest first. */
+  async user_comments(args) {
+    const site = siteOf(args);
+    const id = idOf(args?.userId ?? args?.id);
+    if (!id) throw new Error('user_comments needs a user id.');
+    return {
+      site: site.name,
+      userId: id,
+      comments: records(await api(`/api/v2/users/${id}/comments?limit=${Math.min(100, idOf(args?.limit) || 30)}`)).map((c) => {
+        const text = htmlToText(c.body);
+        return {
+          id: c.commentID,
+          url: `${site.base}/discussion/comment/${c.commentID}#Comment_${c.commentID}`,
+          author: c.insertUser?.name || '',
+          at: c.dateInserted || '',
+          post: text,
+          tokens: tokensOf(text),
+        };
+      }),
+    };
+  },
+
+  /** Any other read of the API. One path, returned whole. */
   async forum_api(args) {
     const path = String(args?.path || '').trim();
     if (!path.startsWith('/api/v2/')) throw new Error('forum_api takes a path that starts with /api/v2/.');
-    if (!/^\/api\/v2\/[A-Za-z0-9\-._~/]*(?:\?[A-Za-z0-9\-._~=&%+,]*)?$/.test(path)) {
-      throw new Error('That path has characters this tool does not allow.');
-    }
-    if (/^\/api\/v2\/(authenticate|tokens|sessions)/i.test(path)) {
+    if (!/^\/api\/v2\/[A-Za-z0-9\-._~/?=&%+,]*$/.test(path)) throw new Error('That path has characters this tool does not allow.');
+    if (/^\/api\/v2\/(authenticate|tokens|sessions|users\/\d+\/(password|email))/i.test(path)) {
       throw new Error('That path is not a read.');
     }
-    const data = await api(path);
-    const json = JSON.stringify(data);
-    return {
-      path,
-      bytes: json.length,
-      // Whole for a single record, trimmed only for a long list.
-      json: json.length > 40000 ? `${json.slice(0, 40000)}…` : json,
-    };
+    return { path, data: await api(path) };
   },
 };
 

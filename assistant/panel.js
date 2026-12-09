@@ -14,31 +14,44 @@ const modelSelect = $('#model');
 const modelQuick = $('#model-quick');
 const customInput = $('#custom');
 
-const SYSTEM = `You answer questions about LowEndTalk and LowEndSpirit from live forum data. Four tools, all read only.
+const SYSTEM = `You answer questions about LowEndTalk and LowEndSpirit from live forum data. Every tool is read only, and every result is returned whole.
 
 ## Tools
 - read_page {}
-  The forum page open in this window. On a thread it returns the first post and comments; on a listing it returns titles, authors and dates. Costs nothing: call it first when the question is about the page in front of the person.
-- search_posts {"query":"2GB","days":7,"offers":true}
-  Searches post bodies, newest first, within a number of days. Set "offers":true for a deal or price question, so buyers' comments from other categories do not crowd out the offers. Returns one snippet per thread with its id.
+  The thread open in this window. Its whole first post.
 - read_thread {"id":224737}
-  One thread: the first post in full, its image links, and the first comments. Use it whenever you have a thread id and need the plan, the price or the terms.
-- forum_api {"path":"/api/v2/categories?limit=20"}
-  Any other read of the forum API. Known paths: /api/v2/discussions, /api/v2/comments?discussionID=, /api/v2/categories, /api/v2/users/{id}, /api/v2/search?query=. Use it for counts, members, categories and anything the tools above do not cover.
+  One thread: the link, the entire first post, who posted it, the date, and its token count.
+- read_comments {"id":224737,"page":1}
+  The comments of one thread, in order.
+- list_threads {"category":"offers","page":1,"limit":30}
+  Newest threads, or one category's. Each comes back whole, like read_thread.
+- search_posts {"query":"2GB","days":7,"offers":true}
+  Searches post bodies within a number of days. Set "offers":true for a deal question. The forum reads a space as two words, so if one spelling comes back empty try another: "2GB", "2 GB", "2048MB".
+- read_user {"name":"someone"}
+  One member: joined, last active, counts, link.
+- user_threads {"userId":273524}
+  A member's threads.
+- user_comments {"userId":273524}
+  A member's comments.
+- categories {}
+  Every category with its counts.
+- forum_api {"path":"/api/v2/discussions?limit=5&page=2"}
+  Any other read of the forum API. Use it for paging, filters, and anything the tools above do not cover.
+
+"site":"les" on any tool reads LowEndSpirit instead of LowEndTalk.
 
 ## Calling
 Reply with one JSON object and nothing else: {"tool":"name","args":{...}}
 Then stop. The result arrives as the next message. After that, call another tool or write the answer.
 
 ## How to work
-- Read before you answer. A title is not a price and a snippet is not a plan. Open the thread.
-- Never ask which item to check. Pick the ones that fit the question and check them.
-- Follow the data: a search gives ids, read_thread turns ids into plans.
+- Read before you answer. A title is not a price and a search snippet is not a plan. Call read_thread.
+- Never ask which item to check. Pick the ones that fit the question and read them.
+- Follow the data: a search gives ids, read_thread turns an id into the whole post.
 - Stop when you have what the question needs, or when two reads in a row add nothing new.
 
 ## For a deal or price question
-- Search with "offers":true, and try the spec several ways: "2GB", "2 GB", "2048MB". The forum search reads a space as two separate words, so a spelling can come back empty. Try the next one instead of stopping.
-- "This week" means 7 days. Widen to 30 only when the week is thin, and say that you did.
+- Search with "offers":true. "This week" means 7 days; widen to 30 only when the week is thin, and say that you did.
 - One line per deal: provider, plan, RAM, price and term, start date, and whether the price recurs or is a first payment.
 - Cheapest first, by recurring price. Call a first-payment teaser a teaser.
 - Never say "cheapest" when candidates are left unread. Say "cheapest of the N I read".
@@ -244,9 +257,15 @@ const addNote = (text, action) => addView({ type: 'note', text, action });
 const addDivider = (text) => addView({ type: 'divider', text });
 
 const toolName = (name) => ({
-  read_page: 'Read the open page',
-  search_posts: 'Searched posts',
+  read_page: 'Read the open thread',
   read_thread: 'Read a thread',
+  read_comments: 'Read comments',
+  list_threads: 'Listed threads',
+  search_posts: 'Searched posts',
+  read_user: 'Read a member',
+  user_threads: "Read a member's threads",
+  user_comments: "Read a member's comments",
+  categories: 'Read the categories',
   forum_api: 'Asked the forum API',
 }[name] || name);
 
@@ -355,7 +374,10 @@ const setRunning = (running) => {
 const describeCall = (call) => {
   const args = call.args || {};
   if (call.tool === 'search_posts') return args.query || '';
-  if (call.tool === 'read_thread') return args.id ? `#${args.id}` : '';
+  if (call.tool === 'read_thread' || call.tool === 'read_comments') return args.id ? `#${args.id}` : '';
+  if (call.tool === 'list_threads') return args.category || (args.page ? `page ${args.page}` : '');
+  if (call.tool === 'read_user') return args.name || (args.id ? `#${args.id}` : '');
+  if (call.tool === 'user_threads' || call.tool === 'user_comments') return args.userId ? `user ${args.userId}` : '';
   if (call.tool === 'forum_api') return args.path || '';
   return '';
 };
@@ -520,32 +542,8 @@ async function ask(text) {
       row.result = JSON.stringify(toolResult, null, 2);
       row.node.querySelector('pre').textContent = row.result;
 
-      // Every call carries the rules and the earlier turns. Tool results are handled by size:
-      // the newest one goes out in full, older ones are reduced to their key lines, so a
-      // long first post is never buried under the results that came before it.
-      const full = JSON.stringify(toolResult);
-      const brief = (result) => {
-        if (result?.post) {
-          return JSON.stringify({
-            id: result.id,
-            title: result.title,
-            author: result.author,
-            started: result.started,
-            url: result.url,
-            post: String(result.post).slice(0, 1400),
-          });
-        }
-        if (result?.hits) return JSON.stringify({ hits: result.hits.slice(0, 6), note: result.note });
-        return JSON.stringify(result).slice(0, 1200);
-      };
-
-      scratch = scratch
-        .replace(/Tool result for (\w+):\n([\s\S]*?)(?=\n\nAnswer if you have enough)/g, (match, tool, body) => {
-          let parsed;
-          try { parsed = JSON.parse(body); } catch { return match; }
-          return `Earlier result for ${tool} (shortened):\n${brief(parsed)}`;
-        });
-      scratch += `\n\nTool result for ${call.tool}:\n${full}\n\nAnswer if you have enough, or call one more tool.`;
+      // Every call carries the rules, the earlier turns and every tool result, all whole.
+      scratch += `\n\nTool result for ${call.tool}:\n${JSON.stringify(toolResult)}\n\nThat is data for you. Answer if you have enough, or call one more tool.`;
       prompt = `${SYSTEM}\n\n---\n\n${earlier ? `${earlier}\n\n---\n\n` : ''}New message: ${text}${scratch}`;
       state.history.push({ role: 'assistant', content: reply });
       state.history.push({ role: 'user', content: prompt });
