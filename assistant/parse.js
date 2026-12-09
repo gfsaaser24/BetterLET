@@ -85,15 +85,19 @@ export function parseSearch(html, base) {
 }
 
 const cleanBody = (root) => {
-  if (!root) return { body: '', links: [] };
+  if (!root) return { body: '', links: [], images: [] };
   const clone = root.cloneNode(true);
+  const images = [...clone.querySelectorAll('img[src]')]
+    .map((img) => absolute(img.getAttribute('src'), 'https://lowendtalk.com'))
+    .filter((href) => href.startsWith('https://'))
+    .slice(0, 12);
   clone.querySelectorAll('blockquote, .Quote, .Spoiler, .Signature, .ThankedByBox, img, figcaption').forEach((node) => node.remove());
   const links = [...clone.querySelectorAll('a[href]')]
     .map((link) => absolute(link.getAttribute('href'), 'https://lowendtalk.com'))
     .filter((href) => href.startsWith('https://') && !/lowendtalk\.com\/(profile|discussion|messages)/.test(href))
-    .slice(0, 4);
+    .slice(0, 6);
   const body = text(clone);
-  return { body, links };
+  return { body, links, images };
 };
 
 export function parseThread(html, base) {
@@ -113,8 +117,9 @@ export function parseThread(html, base) {
       at: node.querySelector('time')?.getAttribute('datetime') || text(node.querySelector('.DateCreated')),
       op: first,
       thanks: doc ? node.querySelectorAll('.ThankedByBox a').length : 0,
-      body: cleaned.body.slice(0, 1600),
+      body: first ? cleaned.body : cleaned.body.slice(0, 1600),
       links: cleaned.links,
+      images: cleaned.images,
     });
   };
 

@@ -112,7 +112,7 @@ It uses the Claude session already open in this browser. There is no second logi
 - **Resume:** a resumed chat re-sends its history, and the panel says what that costs in tokens before it sends. The counter in the chat bar is the running total.
 - **Sources:** a link is kept only if a tool returned that thread. Anything else is removed and counted.
 
-Every forum read is signed out and spaced out, so the forums see no account. Answers come from tool results only. When a tool does not show a price, the assistant says it could not confirm one.
+The assistant reads the forum page you already have open, in your own session. It makes no extra request and opens no tab. Answers come from that page only. When a listing does not hold the plan, the assistant says so instead of guessing.
 
 ## Privacy
 

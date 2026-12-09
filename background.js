@@ -192,48 +192,23 @@ const askProvider = async (port, { provider, prompt, fresh, model }) => {
   return id;
 };
 
-/** Any forum read goes through a real forum page: same origin, same session, no challenge. */
+/** Reads the page open in this window. No request, no new tab. */
 const FORUM_ORIGINS = ['https://lowendtalk.com', 'https://lowendspirit.com'];
 
-const forumTab = async (origin) => {
-  // The active tab first, then any tab on the forum in the window the sidebar is in,
-  // then any tab anywhere. Never a new tab.
-  const active = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
-  const activeHit = active.find((tab) => String(tab.url || '').startsWith(origin) && tab.status === 'complete');
-  if (activeHit?.id) return activeHit.id;
-
-  const local = await chrome.tabs.query({ url: `${origin}/*`, lastFocusedWindow: true }).catch(() => []);
-  const localHit = local.find((tab) => tab.status === 'complete');
-  if (localHit?.id) return localHit.id;
-
-  const anywhere = await chrome.tabs.query({ url: `${origin}/*` }).catch(() => []);
-  const anywhereHit = anywhere.find((tab) => tab.status === 'complete') || anywhere[0];
-  if (anywhereHit?.id) return anywhereHit.id;
-
-  throw new Error(`Open ${new URL(origin).host} in this window once, then ask again.`);
-};
-
-const forumFetch = async (url) => {
-  const origin = new URL(url).origin;
-  if (!FORUM_ORIGINS.includes(origin)) throw new Error('That is not a forum address.');
-  const tabId = await forumTab(origin);
+const openPage = async () => {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab?.id) throw new Error('No active tab.');
+  const url = String(tab.url || '');
+  if (!FORUM_ORIGINS.some((origin) => url.startsWith(origin))) {
+    throw new Error('Open lowendtalk.com or lowendspirit.com in this window, then ask again.');
+  }
   const [result] = await chrome.scripting.executeScript({
-    target: { tabId },
-    args: [url],
-    func: async (target) => {
-      try {
-        const response = await fetch(target, {
-          credentials: 'include',
-          cache: 'no-store',
-          headers: { accept: 'text/html,application/xhtml+xml' },
-        });
-        return { ok: response.ok, status: response.status, html: await response.text() };
-      } catch (error) {
-        return { ok: false, status: 0, error: String(error) };
-      }
-    },
+    target: { tabId: tab.id },
+    func: () => ({ url: location.href, html: document.documentElement.outerHTML }),
   });
-  return result?.result || { ok: false, status: 0, error: 'The forum tab did not answer.' };
+  const page = result?.result;
+  if (!page?.html) throw new Error('The page did not answer. Reload it, then ask again.');
+  return page;
 };
 
 chrome.runtime.onConnect.addListener((port) => {
@@ -319,10 +294,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return false;
   }
 
-  if (message?.type === 'bl-forum-fetch') {
-    forumFetch(message.url)
+  if (message?.type === 'bl-open-page') {
+    openPage()
       .then((result) => respond(result))
-      .catch((error) => respond({ ok: false, status: 0, error: error.message }));
+      .catch((error) => respond({ error: error.message }));
     return true;
   }
 

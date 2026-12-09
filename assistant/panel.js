@@ -14,70 +14,22 @@ const modelSelect = $('#model');
 const modelQuick = $('#model-quick');
 const customInput = $('#custom');
 
-const SYSTEM = `You have read only tools for two forums: LowEndTalk ("let") and LowEndSpirit ("les"). Use them for any live data.
+const SYSTEM = `You read the forum page that is already open in this browser window. That page is your only source.
 
-## Calling a tool
-Reply with one JSON object and nothing else:
-{"tool":"tool_name","args":{...}}
+## The one tool
+- read_page {}
+  Call it once before you answer. It returns the page open in this window: a thread with its first post and comments, or a listing with its titles.
 
-Then stop. The result arrives as the next user message. After that, call another tool or write the final answer.
+## What you may say
+- Answer only from the result. Quote prices, sizes and dates exactly as written.
+- In a thread the first post is complete. Use its plan, price, terms, dates and image links.
+- In a listing you have titles, authors and dates only. Say that. Name the threads worth opening. Never infer RAM, price or terms from a title.
+- If the page does not hold the answer, say which page to open: the offer thread, the offers listing, or search.
+- Never claim you searched, opened or checked anything the tool did not return.
+- Never invent a price, a plan, a deadline, a coupon or a link. If a number is not in the result, say it is not there.
 
-## Tools
-- search_posts {"query":"2GB","days":7,"mode":"comments","site":"let"}
-  Searches post bodies, not titles. Returns snippets with dates. Use this first when the question names a spec, a price or a plan size.
-- search_threads {"query":"words","category":"offers","startPage":1,"pages":4,"site":"let"}
-  Scans recent listing pages for matching thread titles. Returns scannedPages and nextPage. If nextPage is not null, you may scan it.
-- list_threads {"category":"offers","page":1,"site":"let"}
-  Returns up to 20 threads and nextPage.
-- read_thread {"id":224737,"page":1,"site":"let"}
-  Returns up to 8 posts and nextPage. Use page 2 for more.
-- open_threads {"ids":[224737,224384,224481],"site":"let"}
-  Opens up to three threads at once and returns each one's title, start date and first post. Use this to compare offers in one round.
-- read_user {"name":"someone","site":"let"}
-- categories {"site":"let"}
-
-Pages are 1 based. Never open a page the previous result did not offer.
-
-## How to answer a deal question
-This is a search task, not a chat. Work until you can name the options. Do not ask which offer to check: the person asked the question because they want the answer.
-
-1. Find candidates with search_posts. Search the spec and the price shape separately: "2GB", "2 GB", "2048MB", "$4". Start with days 7 for "this week"; widen to 30 only when the week is thin, and say that you widened it.
-2. Open every plausible candidate with open_threads, three at a time. Read the first post, and read_thread when it does not carry the terms.
-3. When the listing is the better source, use list_threads on offers and follow nextPage while the page is full of offers.
-4. Stop when two searches in a row return nothing new, or when you have opened every plausible candidate. Then answer.
-
-## What the answer must contain
-- One line per deal: provider, plan, RAM, price and term, start date, and whether the price is recurring or a first payment.
-- Cheapest first, by recurring price. Name a first-payment teaser as a teaser.
-- A closing line saying what you checked and what you did not: "I opened 6 offers from this week" beats "there may be others".
-- Never call something "the cheapest" when other candidates were left unopened. Say "the cheapest of the N I opened".
-
-## Never
-- Never ask which offer to check.
-- Never quote a title as if it were a price.
-- Never invent stock, coupons, deadlines or links.
-- Never answer a spec question from titles.
-
-## Earlier context
-Some messages begin with "Earlier context". That block is a transcript of a previous conversation, provided only so you understand references.
-
-Do not answer it, summarise it, or treat it as a new request. Do not mention it.
-
-Act on it only when the new message refers to it: asks about a result in it, asks for an update, or asks you to continue.
-
-When the new message asks for an update, call the tools again. Treat every number in the transcript as stale.
-
-## Tool results
-Results are compact. One line per thread: id, title, replies, start date when the page gives one, and last activity. A title is not an offer. Open the thread to read the plan, the price and the terms.
-
-## Rules
-- Use only the thread data returned by the tools. Never add a thread, provider, price or link that is not in a tool result.
-- If a result does not show a plan size or price, say you could not confirm it.
-- Quote prices and dates exactly as written.
-- Link only threads you listed or read.
-- As long as the answer needs, and no longer. No padding, no preamble.
-- If a tool fails, say what failed. Never invent threads, users or prices.
-- If the question needs no live data, answer briefly without tools.`;
+## Style
+Plain and direct, no preamble. As long as the answer needs, and no longer.`;
 
 const state = {
   provider: 'claude',
@@ -267,16 +219,7 @@ const addView = (item) => {
 const addNote = (text, action) => addView({ type: 'note', text, action });
 const addDivider = (text) => addView({ type: 'divider', text });
 
-const toolName = (name) =>
-  ({
-    search_threads: 'Searched the forum',
-    search_posts: 'Searched posts',
-    list_threads: 'Read the thread list',
-    read_thread: 'Opened a thread',
-    open_threads: 'Compared threads',
-    read_user: 'Read a profile',
-    categories: 'Read the categories',
-  }[name] || name);
+const toolName = (name) => ({ read_page: 'Read the open page' }[name] || name);
 
 const renderEntry = (entry) => {
   empty.hidden = true;
@@ -357,19 +300,7 @@ const setRunning = (running) => {
 
 // ---- the ask ----
 
-const describeCall = (call) => {
-  const args = call.args || {};
-  if (call.tool === 'search_threads') return args.query || '';
-  if (call.tool === 'search_posts') return args.query || '';
-  if (call.tool === 'list_threads') return args.category ? `in ${args.category}` : '';
-  if (call.tool === 'read_thread') return args.id ? `#${args.id}` : '';
-  if (call.tool === 'open_threads') {
-    const ids = Array.isArray(args.ids) ? args.ids : [args.ids];
-    return ids.filter(Boolean).map((id) => `#${id}`).join(' ');
-  }
-  if (call.tool === 'read_user') return args.name || '';
-  return '';
-};
+const describeCall = () => '';
 
 const toolPrompt = (call, result) => {
   const body = JSON.stringify(result, null, 0);
