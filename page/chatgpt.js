@@ -42,12 +42,14 @@
     box.dispatchEvent(event);
   };
 
-  const waitReady = async (box, timeout = 6000) => {
+  // The site takes a moment to register a long message before the send button wakes up.
+  const waitReady = async (box, timeout = 30000) => {
     const until = Date.now() + timeout;
     while (Date.now() < until) {
+      if (currentAbort?.signal.aborted) return null;
       const button = sendButton();
-      if (button && !button.disabled && (box.innerText || '').trim()) return button;
-      await sleep(150);
+      if (button && !button.disabled && button.getAttribute('aria-disabled') !== 'true' && (box.innerText || '').trim()) return button;
+      await sleep(200);
     }
     return null;
   };
@@ -65,9 +67,20 @@
       }
 
       const before = turns().length;
-      pasteInto(box, prompt);
-      const button = await waitReady(box);
-      if (!button) throw new Error('The ChatGPT send button did not become ready.');
+      // The site can drop a paste. Check the box, and paste again if the text did not land.
+      let button = null;
+      for (let attempt = 0; attempt < 3 && !button; attempt++) {
+        pasteInto(box, prompt);
+        button = await waitReady(box, attempt === 2 ? 30000 : 8000);
+        if (!button && (box.innerText || '').trim() !== prompt.trim()) {
+          // The text did not land. Clear the box and try once more.
+          box.focus();
+          document.execCommand('selectAll', false, null);
+          document.execCommand('delete', false, null);
+          await sleep(300);
+        }
+      }
+      if (!button) throw new Error('ChatGPT did not accept the message. Press New, then send again.');
       button.click();
 
       // The reply streams into the page. Read the newest assistant turn until it stops changing.

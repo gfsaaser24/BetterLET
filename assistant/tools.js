@@ -158,23 +158,38 @@ const tools = {
       const id = idOf(item.discussionID);
       if (!id) continue;
       const prior = byThread.get(id);
-      const text = item.bodyPlainText || htmlToText(item.body);
       if (!prior || String(item.dateInserted) > String(prior.at)) {
         byThread.set(id, {
           id,
-          url: `${site.base}/discussion/${id}`,
           title: String(item.name || '').replace(/^Re:\s*/i, ''),
-          author: item.insertUser?.name || '',
           at: item.dateInserted || '',
-          post: text,
-          tokens: tokensOf(text),
+          hit: (item.bodyPlainText || htmlToText(item.body)).slice(0, 600),
           hits: prior ? prior.hits + 1 : 1,
         });
       } else {
         prior.hits += 1;
       }
     }
-    return { site: site.name, query, days, results: [...byThread.values()] };
+
+    // A search hit is usually a comment inside a thread. What the person needs is the
+    // thread itself, so each result is completed with its entire first post.
+    const results = [];
+    for (const found of [...byThread.values()].slice(0, Math.min(20, idOf(args?.limit) || 10))) {
+      try {
+        const thread = wholeThread(site, await api(`/api/v2/discussions/${found.id}`));
+        results.push({ ...thread, matched: found.hit, hits: found.hits });
+      } catch (error) {
+        // A thread that cannot be read is still reported, with the search hit alone.
+        results.push({ id: found.id, url: `${site.base}/discussion/${found.id}`, title: found.title, matched: found.hit, error: String(error.message).slice(0, 120) });
+      }
+    }
+    return {
+      site: site.name,
+      query,
+      days,
+      note: 'Each result is a whole thread with its entire first post. "matched" is the part the search found.',
+      results,
+    };
   },
 
   /** One thread by id: the entire first post, who posted it, when, the link and its size. */
