@@ -6,7 +6,8 @@ const SITES = {
   les: { base: 'https://lowendspirit.com', name: 'LowEndSpirit' },
 };
 
-const BACKOFF_KEY = 'bl.assistant.backoff';
+const BACKOFF_KEY = 'bl.assistant.backoff2';
+const BACKOFF_MS = 2 * 60 * 1000;
 const siteOf = (args) => SITES[args?.site === 'les' ? 'les' : 'let'];
 
 let lastAt = 0;
@@ -19,7 +20,7 @@ export const setGap = (value) => {
 const backoffUntil = async () => (await chrome.storage.local.get(BACKOFF_KEY))[BACKOFF_KEY] || 0;
 
 const backOff = async () => {
-  await chrome.storage.local.set({ [BACKOFF_KEY]: Date.now() + 10 * 60 * 1000 });
+  await chrome.storage.local.set({ [BACKOFF_KEY]: Date.now() + BACKOFF_MS });
 };
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
