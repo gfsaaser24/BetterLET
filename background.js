@@ -163,7 +163,8 @@ const askProvider = async (port, { provider, prompt, fresh, model }) => {
     if (live) {
       if (live.text) port.postMessage({ type: 'done', text: live.text, usage: live.usage });
       else port.postMessage({ type: 'error', message: live.error || 'ChatGPT sent nothing back.' });
-      return id;
+      // Nothing to cancel on this path, so release the slot now.
+      return null;
     }
   }
 

@@ -408,9 +408,6 @@ async function ask(text) {
   state.abort = new AbortController();
 
   if (!state.chat) state.chat = newChatRecord();
-  addView({ type: 'user', text });
-  state.history.push({ role: 'user', content: text });
-  if (!state.chat.title) state.chat.title = text.slice(0, 80);
 
   if (state.provider === 'claude' && !currentModel()) {
     await loadClaudeModels();
@@ -418,14 +415,25 @@ async function ask(text) {
 
   const resuming = state.resuming;
   const fresh = resuming || state.turns === 0;
+  const stateless = state.provider === 'chatgpt';
+
+  // Built before the new message is added, so the transcript holds earlier turns only.
   let prompt;
   if (resuming) {
     prompt = resumePrompt(text);
     state.resuming = false;
     state.resumeApproved = false;
+  } else if (stateless) {
+    const earlier = transcriptText();
+    prompt = `${SYSTEM}\n\n---\n\n${earlier ? `${earlier}\n\n---\n\n` : ''}New message: ${text}`;
   } else {
     prompt = fresh ? `${SYSTEM}\n\n---\n\n${text}` : text;
   }
+
+  addView({ type: 'user', text });
+  state.history.push({ role: 'user', content: text });
+  if (!state.chat.title) state.chat.title = text.slice(0, 80);
+
   let last = null;
 
   try {
@@ -518,6 +526,8 @@ async function ask(text) {
       row.node.querySelector('pre').textContent = row.result;
 
       prompt = toolPrompt(call, toolResult);
+      // ChatGPT has no conversation state, so the rules go out again on every call.
+      if (stateless) prompt = `${SYSTEM}\n\n---\n\n${prompt}`;
       state.history.push({ role: 'assistant', content: reply });
       state.history.push({ role: 'user', content: prompt });
       persist();
