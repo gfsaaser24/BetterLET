@@ -196,12 +196,21 @@ const askProvider = async (port, { provider, prompt, fresh, model }) => {
 const FORUM_ORIGINS = ['https://lowendtalk.com', 'https://lowendspirit.com'];
 
 const forumTab = async (origin) => {
-  const tabs = await chrome.tabs.query({ url: `${origin}/*` });
-  const ready = tabs.find((tab) => tab.status === 'complete') || tabs[0];
-  if (ready?.id) return ready.id;
-  const tab = await chrome.tabs.create({ url: `${origin}/discussions`, active: false });
-  await waitReady(tab.id, origin);
-  return tab.id;
+  // The active tab first, then any tab on the forum in the window the sidebar is in,
+  // then any tab anywhere. Never a new tab.
+  const active = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+  const activeHit = active.find((tab) => String(tab.url || '').startsWith(origin) && tab.status === 'complete');
+  if (activeHit?.id) return activeHit.id;
+
+  const local = await chrome.tabs.query({ url: `${origin}/*`, lastFocusedWindow: true }).catch(() => []);
+  const localHit = local.find((tab) => tab.status === 'complete');
+  if (localHit?.id) return localHit.id;
+
+  const anywhere = await chrome.tabs.query({ url: `${origin}/*` }).catch(() => []);
+  const anywhereHit = anywhere.find((tab) => tab.status === 'complete') || anywhere[0];
+  if (anywhereHit?.id) return anywhereHit.id;
+
+  throw new Error(`Open ${new URL(origin).host} in this window once, then ask again.`);
 };
 
 const forumFetch = async (url) => {
