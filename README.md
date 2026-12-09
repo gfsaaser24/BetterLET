@@ -102,7 +102,7 @@ Your settings are kept across updates. Files come only from this repo at the rel
 
 ## Assistant
 
-Chromium only. Open it from the toolbar menu or with `Alt+Shift+A`. It docks on the right and answers questions about either forum with read-only tools: search the thread lists, open a thread, read a profile, list categories.
+Chromium only. Open it from the toolbar menu or with `Alt+Shift+A`. It docks on the right and answers questions about either forum from live data. It reads the page you have open, searches post bodies, opens a thread in full, and can ask the forum's own API for counts, members and categories.
 
 It uses the Claude session already open in this browser. There is no second login and no key to paste. BetterLET never reads your cookie or password: it asks Claude from Claude's own page, the way the site does.
 
@@ -118,7 +118,7 @@ The assistant reads the forum page you already have open, in your own session. I
 
 Your settings stay in your browser. BetterLET checks for updates every 6 hours at its own Cloudflare Worker, which sees your IP address like any website does. Updates download from this GitHub repo. V2 loads its font from Fontshare.
 
-The assistant sends your question and the forum pages it reads to Claude, from Claude's own page, under the session you already have there. It reads no cookie, password, or key. Chats are stored in this browser only, and the forum tools ask LowEndTalk and LowEndSpirit signed out.
+The assistant sends your question and the forum text it reads to the model you pick. Claude is asked from Claude's own page, under the session you already have there. ChatGPT is asked through Sign in with ChatGPT, by a small companion that runs on this computer and holds the tokens. BetterLET reads no cookie, password, or key, and stores no token. Chats are stored in this browser only. Forum reads run inside a forum tab you already have open, so they use your forum session and add no tab.
 
 Browser permissions: storage, alarms, side panel, scripting, and tabs.
 

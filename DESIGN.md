@@ -72,7 +72,7 @@ Transport: the panel asks the provider's own page to make the request, so the br
 
 The tool loop is a JSON convention, not native tool blocks: `{"tool":"...","args":{...}}` in the reply, a compact result as the next message. Claude's `/completion` endpoint accepts custom `tools` but exposes no `tool_result` channel, and `tool_choice` is rejected.
 
-Trust: a markdown link survives only if its thread id came back from a tool, and the number of removed links is shown. Forum reads are signed out (`credentials: 'omit'`) and spaced 1.2s apart, with a ten minute stop after a block.
+Trust: a markdown link survives only if its thread id came back from a tool, and the number of removed links is shown. Forum data comes from the site's own JSON API (`/api/v2/`), called from inside a forum tab that is already open, so the call carries the user's session and opens nothing.
 
 ## V2 trial
 

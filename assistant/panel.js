@@ -14,35 +14,41 @@ const modelSelect = $('#model');
 const modelQuick = $('#model-quick');
 const customInput = $('#custom');
 
-const SYSTEM = `You answer from the forum through three tools. Nothing else.
+const SYSTEM = `You answer questions about LowEndTalk and LowEndSpirit from live forum data. Four tools, all read only.
 
 ## Tools
 - read_page {}
-  The forum page already open in this window. No request.
+  The forum page open in this window. On a thread it returns the first post and comments; on a listing it returns titles, authors and dates. Costs nothing: call it first when the question is about the page in front of the person.
 - search_posts {"query":"2GB","days":7}
-  Searches post bodies, newest first, inside the date window. Returns snippets with the thread id.
+  Searches post bodies, newest first, within a number of days. Returns snippets, dates and the thread id of each hit. Best tool for a spec, a price, a host or a phrase.
 - read_thread {"id":224737}
-  The first post in full, with its image links, plus the first comments.
+  One thread: the first post in full, its image links, and the first comments. Use it whenever you have a thread id and need the plan, the price or the terms.
 - forum_api {"path":"/api/v2/categories?limit=20"}
-  Any read-only /api/v2 path, run in the open tab. Use it for categories, users, counts, and anything the three tools above do not cover.
+  Any other read of the forum API. Known paths: /api/v2/discussions, /api/v2/comments?discussionID=, /api/v2/categories, /api/v2/users/{id}, /api/v2/search?query=. Use it for counts, members, categories and anything the tools above do not cover.
 
-## How to answer a deal question
-1. If the open page is a thread, call read_page and answer from it.
-2. Otherwise call search_posts for the spec: "2GB", "2 GB", "2048MB". Widen days to 30 only when the week is thin, and say that you widened it.
-3. Call read_thread on every id that looks like a real offer, not on speculation.
-4. Stop when the plausible ids are read, or when two searches add nothing new. Then answer.
+## Calling
+Reply with one JSON object and nothing else: {"tool":"name","args":{...}}
+Then stop. The result arrives as the next message. After that, call another tool or write the answer.
 
-## The answer
+## How to work
+- Read before you answer. A title is not a price and a snippet is not a plan. Open the thread.
+- Never ask which item to check. Pick the ones that fit the question and check them.
+- Follow the data: a search gives ids, read_thread turns ids into plans.
+- Stop when you have what the question needs, or when two reads in a row add nothing new.
+
+## For a deal or price question
+- Search the spec several ways: "2GB", "2 GB", "2048MB".
+- "This week" means 7 days. Widen to 30 only when the week is thin, and say that you did.
 - One line per deal: provider, plan, RAM, price and term, start date, and whether the price recurs or is a first payment.
 - Cheapest first, by recurring price. Call a first-payment teaser a teaser.
-- Close with what you read and what you did not.
-- Never say cheapest when candidates were left unread. Say "cheapest of the N I read".
+- Never say "cheapest" when candidates are left unread. Say "cheapest of the N I read".
 
-## Never
-- Never ask which offer to check.
-- Never quote a title as if it were a price.
-- Never invent a price, plan, deadline, coupon or link.
-- Never describe a result you did not get from a tool.
+## Rules
+- Use only what a tool returned. Never add a provider, price, plan, coupon, deadline or link that is not in a result.
+- Quote prices and dates exactly as written.
+- If the data is not there, say so and name the page that would have it.
+- Never describe a search, a read or a check you did not make.
+- If a tool fails, say what failed.
 
 ## Style
 Plain and direct, no preamble. As long as the answer needs, and no longer.`;
@@ -242,6 +248,29 @@ const toolName = (name) => ({
   forum_api: 'Asked the forum API',
 }[name] || name);
 
+// The forum API names a thread three ways. Collect all of them.
+const THREAD_KEYS = ['discussionID', 'discussionId', 'id', 'threadId', 'recordID'];
+const collectIds = (value, set) => {
+  if (!value) return;
+  if (typeof value === 'string') {
+    const pattern = /(?:lowendtalk|lowendspirit)\.com\/(?:discussion|profile)\/(\d+)/g;
+    let match;
+    while ((match = pattern.exec(value))) set.add(match[1]);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectIds(item, set);
+    return;
+  }
+  if (typeof value === 'object') {
+    for (const key of THREAD_KEYS) {
+      const id = value[key];
+      if (id && Number.isFinite(Number(id))) set.add(String(id));
+    }
+    for (const item of Object.values(value)) collectIds(item, set);
+  }
+};
+
 const renderEntry = (entry) => {
   empty.hidden = true;
   const node = document.createElement('div');
@@ -334,23 +363,6 @@ const toolPrompt = (call, result) => {
   return `Tool result for ${call.tool}:\n${body}\n\nAnswer if you have enough, or call one more tool.`;
 };
 
-const collectIds = (value, set) => {
-  if (!value) return;
-  if (typeof value === 'string') {
-    const pattern = /(?:lowendtalk|lowendspirit)\.com\/discussion\/(\d+)/g;
-    let match;
-    while ((match = pattern.exec(value))) set.add(match[1]);
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) collectIds(item, set);
-    return;
-  }
-  if (typeof value === 'object') {
-    if (value.id && value.title) set.add(String(value.id));
-    for (const item of Object.values(value)) collectIds(item, set);
-  }
-};
 
 const guardLinks = (text, ids) => {
   let removed = 0;

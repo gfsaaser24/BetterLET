@@ -115,8 +115,8 @@ export function renderMarkdown(source) {
   return html;
 }
 
-// Any tool the toolkit exports is legal here, so a new tool cannot be mistaken for prose.
-const isToolName = (name) => TOOL_NAMES.includes(name);
+// The list is generated from the toolkit, so a new tool can never be mistaken for prose.
+export const isToolName = (name) => TOOL_NAMES.includes(name);
 
 /** Finds a single {"tool": "...", "args": {...}} object in a model reply. */
 export function extractToolCall(reply) {

@@ -1,9 +1,9 @@
 - New assistant side panel (Chromium): open it from the toolbar menu or with Alt+Shift+A, and ask about either forum
 - It uses the Claude account you are already signed into. No second login, and BetterLET reads no cookie or key
-- Read-only forum tools: search the thread lists, open a thread, read a profile, list categories. Answers come from those results, never from guesswork
+- Read-only forum tools: read the page you have open, search post bodies, open a thread in full, and query the forum API. Answers come from those results, never from guesswork
 - A link stays only if a tool returned that thread. Anything else is removed, and the count is shown
 - Model picker in the chat bar: Opus 5.5 by default, Custom for any model id
 - Chats are saved on this computer. Open Chats to read one again
 - Resuming a closed chat shows what the extra history costs in tokens before it sends, and the chat bar counts what the conversation has used
 - Every assistant chat starts temporary, so nothing lands in your Claude history
-- Forum reads are signed out and spaced out, so the forums see no account
+- Forum reads run in a forum tab you already have open, and open no new tab
