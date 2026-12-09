@@ -21,11 +21,12 @@
 
   // Same slow-down key as content.js: no hover reads for 10 minutes after the site says slow down.
   const BACKOFF_KEY = 'letBetter.backoff';
-  const politeFetch = async (url) => {
+  // anon: read the page signed out, so a thread preview never counts as a view (the forum would mark it read).
+  const politeFetch = async (url, { anon = false } = {}) => {
     let until = 0;
     try { until = +(localStorage.getItem(BACKOFF_KEY) || 0); } catch {}
     if (Date.now() < until) throw new Error('waiting');
-    const res = await fetch(url, { credentials: 'include' });
+    const res = await fetch(url, { credentials: anon ? 'omit' : 'include' });
     const bounced = res.redirected && new URL(res.url).pathname === '/categories';
     if (res.status === 429 || res.status === 503 || bounced) {
       try { localStorage.setItem(BACKOFF_KEY, String(Date.now() + 10 * 60 * 1000)); } catch {}
@@ -175,7 +176,7 @@
   };
   const fetchThread = (id) => {
     if (!threads.has(id)) {
-      threads.set(id, politeFetch(`/discussion/${id}/p1`).then(async (res) => {
+      threads.set(id, politeFetch(`/discussion/${id}/p1`, { anon: true }).then(async (res) => {
         if (!res.ok) throw new Error('missing');
         const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
         const op = doc.querySelector('div.ItemDiscussion');

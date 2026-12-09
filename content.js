@@ -41,9 +41,11 @@
   // every background read stops for 10 minutes. popovers.js reads the same key.
   const BACKOFF_KEY = 'letBetter.backoff';
   const backingOff = () => { try { return Date.now() < +(localStorage.getItem(BACKOFF_KEY) || 0); } catch { return false; } };
-  const politeFetch = async (url, { background = true } = {}) => {
+  // anon: read the page signed out. A signed-in read of a thread counts as a view, and the forum then marks the
+  // thread read. Background reads of threads must never do that.
+  const politeFetch = async (url, { background = true, anon = false } = {}) => {
     if (background && backingOff()) throw new Error('BetterLET: waiting, the site asked to slow down');
-    const res = await fetch(url, { credentials: 'include' });
+    const res = await fetch(url, { credentials: anon ? 'omit' : 'include' });
     const asked = new URL(url, location.href).pathname;
     const bounced = res.redirected && new URL(res.url).pathname === '/categories' && asked !== '/categories';
     if (res.status === 429 || res.status === 503 || bounced) {
@@ -724,12 +726,23 @@
   };
   const shows = (li) => ({ deals: kindOf(li) === 'deal', gifts: kindOf(li) === 'gift', nodeals: kindOf(li) !== 'deal' }[state.show] ?? true);
 
+  // Versions up to 1.33 read threads for their start dates while signed in, so the forum marked threads read that
+  // nobody opened. Those threads (a start date on file, never opened here) do not trust the Read mark until a reply
+  // newer than this update arrives.
+  if (!state.readSince) {
+    state.readSince = Date.now();
+    state.fetchedBefore = Object.keys(started).filter((id) => !state.opened[id]).map(Number);
+    save();
+  }
+  const fetchedEarlier = new Set(state.fetchedBefore || []);
+  const fetchedBefore = (li) => fetchedEarlier.has(idOf(li)) && replyTime(li) < state.readSince;
+
   // Seen = you opened it (or marked it) and no new replies since, here or anywhere else. BetterLET's own record
   // lives in one browser, so the forum's "Read" mark counts too: it means you opened the thread on any device and
   // nothing is new. Only "Read" counts. "New" (never opened) and "Unread" (new replies) do not.
   const isSeen = (li) => {
     const id = idOf(li);
-    if (li.classList.contains('Read') && !li.querySelector('.HasNew')) return true;
+    if (li.classList.contains('Read') && !li.querySelector('.HasNew') && !fetchedBefore(li)) return true;
     if (state.opened[id] >= replyTime(li)) return true;
     const rec = state.seen[id];
     return rec !== undefined && comments(li) <= rec;
@@ -952,7 +965,7 @@
       const id = idOf(li);
       if (started[id]) { paintDates(li); continue; }
       running++;
-      politeFetch(`/discussion/${id}`)
+      politeFetch(`/discussion/${id}`, { anon: true })
         .then((r) => r.text())
         .then((html) => {
           const t = firstPostTime(new DOMParser().parseFromString(html, 'text/html'));

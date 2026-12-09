@@ -242,7 +242,7 @@ li.Item.Item-Search
 - Keep all ads visible and clickable. The site lives on them. Do not hide, shrink or cover them.
 - Do not fetch action URLs. Do not submit forms in the background.
 - Keep requests slow. Cloudflare blocks some paths, so back off on a 403 or 429.
-- Fetching a thread may add a view and change read state. The current start-date loader does this for every row you scroll past. Review it before we build on it.
+- Fetching a thread signed in adds a view and marks it read. Background thread reads (start dates, previews) use `politeFetch(url, { anon: true })`, which reads signed out.
 - Run on `document_start` for CSS changes, so the old layout does not flash.
 - Support light and dark themes.
 - Do not change the page behaviour of the composer or the forms. They depend on jQuery handlers.
