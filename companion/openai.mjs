@@ -146,7 +146,8 @@ const json = (response, status, value) => {
 };
 
 const allowed = (request) => {
-  if (request.headers.origin) return false;
+  const origin = String(request.headers.origin || '');
+  if (origin && !/^(chrome|moz)-extension:\/\//.test(origin)) return false;
   if (request.method !== 'POST') return true;
   return String(request.headers['content-type'] || '').startsWith('application/json');
 };
