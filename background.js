@@ -192,6 +192,41 @@ const askProvider = async (port, { provider, prompt, fresh, model }) => {
   return id;
 };
 
+/** Any forum read goes through a real forum page: same origin, same session, no challenge. */
+const FORUM_ORIGINS = ['https://lowendtalk.com', 'https://lowendspirit.com'];
+
+const forumTab = async (origin) => {
+  const tabs = await chrome.tabs.query({ url: `${origin}/*` });
+  const ready = tabs.find((tab) => tab.status === 'complete') || tabs[0];
+  if (ready?.id) return ready.id;
+  const tab = await chrome.tabs.create({ url: `${origin}/discussions`, active: false });
+  await waitReady(tab.id, origin);
+  return tab.id;
+};
+
+const forumFetch = async (url) => {
+  const origin = new URL(url).origin;
+  if (!FORUM_ORIGINS.includes(origin)) throw new Error('That is not a forum address.');
+  const tabId = await forumTab(origin);
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    args: [url],
+    func: async (target) => {
+      try {
+        const response = await fetch(target, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { accept: 'text/html,application/xhtml+xml' },
+        });
+        return { ok: response.ok, status: response.status, html: await response.text() };
+      } catch (error) {
+        return { ok: false, status: 0, error: String(error) };
+      }
+    },
+  });
+  return result?.result || { ok: false, status: 0, error: 'The forum tab did not answer.' };
+};
+
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'bl-ai') return;
   let current = null;
@@ -273,6 +308,13 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       modelRequests.delete(message.id);
     }
     return false;
+  }
+
+  if (message?.type === 'bl-forum-fetch') {
+    forumFetch(message.url)
+      .then((result) => respond(result))
+      .catch((error) => respond({ ok: false, status: 0, error: error.message }));
+    return true;
   }
 
   // Streaming messages from a provider tab.
