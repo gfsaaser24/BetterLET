@@ -55,7 +55,18 @@ const page = async (path) => {
 const tools = {
   /** Your private message inbox: who wrote, the first line, how many messages, when. */
   async inbox() {
-    return page('/messages/inbox');
+    const rows = records(await api('/api/v2/conversations?limit=50'));
+    return {
+      conversations: rows.map((c) => ({
+        id: c.conversationID,
+        url: c.url,
+        with: c.name || '',
+        last: htmlToText(c.body || c.excerpt || ''),
+        at: c.dateInserted || '',
+        messages: c.countMessages,
+        unread: c.countUnread || 0,
+      })),
+    };
   },
 
   /** One conversation, with every message. id is the number in the inbox link. */
@@ -112,8 +123,17 @@ const tools = {
     const page = idOf(args?.page) || 1;
     const limit = Math.min(100, idOf(args?.limit) || 30);
     const slug = String(args?.category || '').trim().replace(/^\/+|\/+$/g, '');
-    const base = slug ? `/api/v2/categories/${encodeURIComponent(slug)}/discussions` : '/api/v2/discussions';
-    const data = await api(`${base}?limit=${limit}&page=${page}`);
+    const params = new URLSearchParams({ limit: String(limit), page: String(page) });
+    if (slug) {
+      // categoryID is a number. Accept a name, a slug or a number, and look the id up.
+      const known = records(await api('/api/v2/categories?limit=100'));
+      const wanted = slug.toLowerCase();
+      const match = known.find((c) => String(c.categoryID) === slug)
+        || known.find((c) => String(c.urlcode || '').toLowerCase() === wanted)
+        || known.find((c) => String(c.name || '').toLowerCase() === wanted);
+      params.set('categoryID', String(match?.categoryID ?? slug));
+    }
+    const data = await api(`/api/v2/discussions?${params.toString()}`);
     return {
       site: site.name,
       category: slug || 'all',
@@ -243,7 +263,7 @@ const tools = {
     return {
       site: site.name,
       userId: id,
-      threads: await Promise.all(records(await api(`/api/v2/users/${id}/discussions?limit=${Math.min(100, idOf(args?.limit) || 30)}`)).map((item) => wholeThread(site, item))),
+      threads: await Promise.all(records(await api(`/api/v2/discussions?insertUserID=${id}&limit=${Math.min(100, idOf(args?.limit) || 30)}`)).map((item) => wholeThread(site, item))),
     };
   },
 
@@ -255,7 +275,7 @@ const tools = {
     return {
       site: site.name,
       userId: id,
-      comments: records(await api(`/api/v2/users/${id}/comments?limit=${Math.min(100, idOf(args?.limit) || 30)}`)).map((c) => {
+      comments: records(await api(`/api/v2/comments?insertUserID=${id}&limit=${Math.min(100, idOf(args?.limit) || 30)}`)).map((c) => {
         const text = htmlToText(c.body);
         return {
           id: c.commentID,

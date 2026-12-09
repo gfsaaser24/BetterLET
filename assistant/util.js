@@ -157,9 +157,11 @@ export function extractToolCall(reply) {
     try {
       const value = JSON.parse(candidate);
       if (value && typeof value.tool === 'string' && isToolName(value.tool) && Object.keys(value).length <= 2) {
+        // The prompt asks for "args". ChatGPT often answers with "arguments", so both are read.
+        const args = [value.args, value.arguments, value.parameters, value.input].find((item) => item && typeof item === 'object');
         return {
           tool: value.tool,
-          args: value.args && typeof value.args === 'object' ? value.args : {},
+          args: args || {},
           source: candidate,
         };
       }
