@@ -90,6 +90,14 @@
           const dd = dt.nextElementSibling;
           if (dd?.tagName === 'DD') facts[dt.textContent.trim()] = dd.textContent.trim();
         });
+        // LowEndTalk now shows the facts as a table in div.About (th = label, td = value). Roles are tokens.
+        doc.querySelectorAll('.User .About tr').forEach((tr) => {
+          const label = tr.querySelector('th')?.textContent.trim();
+          const value = tr.querySelector('td');
+          if (!label || !value || label in facts) return;
+          const tokens = [...value.querySelectorAll('.tokenText')].map((t) => t.textContent.trim());
+          facts[label] = tokens.length ? tokens.join(', ') : value.textContent.trim();
+        });
         const count = (cls) => doc.querySelector(`.BoxProfileFilter .${cls} .Count, .BoxProfileFilter a[href*="/profile/${cls.toLowerCase()}/"] .Count`)?.textContent.trim() || '0';
         const provider = Object.keys(facts).find((k) => k.startsWith('If Yes'));
         return {
