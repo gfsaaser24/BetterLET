@@ -1,5 +1,5 @@
 // The LowEndTalk toolkit. Read only. Every read is signed out and paced, as DESIGN.md asks.
-import { parseList, parseThread, parseProfile, parseCategories } from './parse.js';
+import { parseList, parseSearch, parseThread, parseProfile, parseCategories } from './parse.js';
 
 const SITES = {
   let: { base: 'https://lowendtalk.com', name: 'LowEndTalk' },
@@ -131,6 +131,43 @@ const tools = {
       page,
       nextPage: parsed.nextPage,
       threads: parsed.threads.slice(0, 20).map(compactThread),
+    };
+  },
+
+  /** Searches post bodies, not titles. This is how a plan like "2 GB" is found. */
+  async search_posts(args) {
+    const site = siteOf(args);
+    const query = String(args?.query || '').trim();
+    if (!query) throw new Error('search_posts needs a query.');
+
+    const page = Math.max(1, Math.min(MAX_PAGE, Number(args?.page) || 1));
+    const mode = args?.mode === 'threads' ? 'discussions' : 'comments';
+    const days = Number(args?.days) || 7;
+    const filter = days <= 1 ? 'd' : days <= 7 ? 'w' : days <= 31 ? 'm' : 'y';
+    const params = new URLSearchParams({
+      Search: query,
+      SearchMode: mode,
+      DateFilter: filter,
+      Sort: 'date',
+    });
+    if (args?.category) params.set('CategoryID', String(args.category));
+    if (page > 1) params.set('Page', String(page));
+
+    const url = `${site.base}/search?${params.toString()}`;
+    const parsed = parseSearch(await get(url), url);
+    return {
+      site: site.name,
+      query,
+      page,
+      results: parsed.results.slice(0, 15).map((item) => ({
+        title: item.title,
+        url: item.url,
+        at: item.date,
+        snippet: (item.summary || '').slice(0, 260),
+      })),
+      note: parsed.results.length
+        ? 'Snippets only. Open the thread for the full post and terms.'
+        : 'No post matched. Try a shorter term or a wider date range.',
     };
   },
 

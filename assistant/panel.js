@@ -23,6 +23,8 @@ Reply with one JSON object and nothing else:
 Then stop. The result arrives as the next user message. After that, call another tool or write the final answer.
 
 ## Tools
+- search_posts {"query":"2GB","days":7,"mode":"comments","site":"let"}
+  Searches post bodies, not titles. Returns snippets with dates. Use this first when the question names a spec, a price or a plan size.
 - search_threads {"query":"words","category":"offers","startPage":1,"pages":4,"site":"let"}
   Scans recent listing pages for matching thread titles. Returns scannedPages and nextPage. If nextPage is not null, you may scan it.
 - list_threads {"category":"offers","page":1,"site":"let"}
@@ -36,14 +38,25 @@ Then stop. The result arrives as the next user message. After that, call another
 
 Pages are 1 based. Never open a page the previous result did not offer.
 
-## Answering a spec question
-A listing row is a title, a start date and a last-activity date. It holds no plan.
+## How to answer a deal question
+This is a search task, not a chat. Work until you can name the options. Do not ask which offer to check: the person asked the question because they want the answer.
 
-If the question names a spec (RAM, disk, bandwidth, price, location) or asks what is cheapest, open the threads that look likely before you answer. Use open_threads, then read_thread when the first post is not enough.
+1. Find candidates with search_posts. Search the spec and the price shape separately: "2GB", "2 GB", "2048MB", "$4". Start with days 7 for "this week"; widen to 30 only when the week is thin, and say that you widened it.
+2. Open every plausible candidate with open_threads, three at a time. Read the first post, and read_thread when it does not carry the terms.
+3. When the listing is the better source, use list_threads on offers and follow nextPage while the page is full of offers.
+4. Stop when two searches in a row return nothing new, or when you have opened every plausible candidate. Then answer.
 
-Never say a deal is absent because a title does not mention it. Open it and look.
+## What the answer must contain
+- One line per deal: provider, plan, RAM, price and term, start date, and whether the price is recurring or a first payment.
+- Cheapest first, by recurring price. Name a first-payment teaser as a teaser.
+- A closing line saying what you checked and what you did not: "I opened 6 offers from this week" beats "there may be others".
+- Never call something "the cheapest" when other candidates were left unopened. Say "the cheapest of the N I opened".
 
-Never say a deal is from this week unless a tool gives you a date. For an offer, the thread's start date is the offer date.
+## Never
+- Never ask which offer to check.
+- Never quote a title as if it were a price.
+- Never invent stock, coupons, deadlines or links.
+- Never answer a spec question from titles.
 
 ## Earlier context
 Some messages begin with "Earlier context". That block is a transcript of a previous conversation, provided only so you understand references.
@@ -62,7 +75,7 @@ Results are compact. One line per thread: id, title, replies, start date when th
 - If a result does not show a plan size or price, say you could not confirm it.
 - Quote prices and dates exactly as written.
 - Link only threads you listed or read.
-- Short paragraphs. Under 180 words unless asked.
+- As long as the answer needs, and no longer. No padding, no preamble.
 - If a tool fails, say what failed. Never invent threads, users or prices.
 - If the question needs no live data, answer briefly without tools.`;
 
@@ -71,7 +84,7 @@ const state = {
   settings: {
     model: { claude: '', chatgpt: '' },
     custom: { claude: '', chatgpt: '' },
-    rounds: 4,
+    rounds: 6,
     gap: 1200,
   },
   models: { claude: [], chatgpt: [] },
@@ -257,6 +270,7 @@ const addDivider = (text) => addView({ type: 'divider', text });
 const toolName = (name) =>
   ({
     search_threads: 'Searched the forum',
+    search_posts: 'Searched posts',
     list_threads: 'Read the thread list',
     read_thread: 'Opened a thread',
     open_threads: 'Compared threads',
@@ -346,6 +360,7 @@ const setRunning = (running) => {
 const describeCall = (call) => {
   const args = call.args || {};
   if (call.tool === 'search_threads') return args.query || '';
+  if (call.tool === 'search_posts') return args.query || '';
   if (call.tool === 'list_threads') return args.category ? `in ${args.category}` : '';
   if (call.tool === 'read_thread') return args.id ? `#${args.id}` : '';
   if (call.tool === 'open_threads') {
@@ -685,7 +700,7 @@ const load = async () => {
     };
   }
   setGap(state.settings.gap);
-  $('#rounds').value = String(state.settings.rounds ?? 4);
+  $('#rounds').value = String(state.settings.rounds ?? 6);
   $('#gap').value = String(state.settings.gap ?? 1200);
 };
 
