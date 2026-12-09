@@ -139,7 +139,7 @@ Recipe: `--bl-glass` fill, `blur(18px) saturate(160%)`, inset top highlight, tig
 - **Header island:** floating, rounded, sticky. Logo, nav, search, theme switch. One line.
 - **Left rail:** account, New Discussion, Quick Links, Categories, thread people. Sticky, and it scrolls on its own. The account box sits outside the scroll so its flyouts are not clipped.
 - **Rack list:** rails on both sides. Each row has three lines: title, then category, author and new count, then last comment by, date and time, and a jump arrow. Columns: replies, views, started.
-- **Status light:** lit = not opened, or new replies since. Hollow = opened and nothing new. It is state, so it is allowed. It does not pulse or glow. The forum's own read flag does not count.
+- **Status light:** lit = not opened, or new replies since. Hollow = opened and nothing new. It is state, so it is allowed. It does not pulse or glow. Opened means opened in this browser, or marked "Read" by the forum (opened on any device, nothing new). The forum's "New" and "Unread" marks never count as opened.
 - **Last comment line:** the title opens the first post. The date and the arrow open the last comment, with its whole card below the header. Bold when there are replies you have not seen. A thread with no replies says so.
 - **Settings pages:** one card, max 680 wide. Label above input. One primary Save button. Notification choices are switches drawn on the real checkboxes, so the form is unchanged.
 - **Hide seen:** hides opened threads only. Your own threads always stay.

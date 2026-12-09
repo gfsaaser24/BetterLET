@@ -96,7 +96,8 @@ html.bl-on a { color: var(--bl-accent); text-underline-offset: 2px; }
 html.bl-on ::selection { background: var(--bl-accent); color: var(--bl-surface); }
 html.bl-on :focus-visible { outline: 2px solid var(--bl-accent); outline-offset: 2px; border-radius: 4px; }
 html.bl-on mark { background: var(--bl-surface2) !important; color: var(--bl-ink) !important; font-weight: 700; }
-html.bl-on #Frame { width: auto !important; margin: 0 !important; background: transparent !important; color: var(--bl-ink) !important; }
+/* The site caps #Frame with --let-width. BetterLET sets its own width. */
+html.bl-on #Frame { width: auto !important; max-width: none; margin: 0 !important; background: transparent !important; color: var(--bl-ink) !important; }
 
 /* ---- header island: stops before the ad column ---- */
 html.bl-on #Head {
@@ -131,6 +132,8 @@ html.bl-on #Head .Row {
   pointer-events: auto;
 }
 html.bl-on:has(.bl-no-panel) #Head .Row { margin-right: 0 !important; }
+/* LowEndTalk added its own light/dark button. The BetterLET gear sets the theme on every load, so the site's button is hidden in all designs. */
+html.bl-site-let #Head :is(.SiteThemeToggle, .SiteMenu-theme) { display: none !important; }
 html.bl-on #Head .Row::before, html.bl-on #Head .Row::after { display: none !important; }
 html.bl-on #Head .SiteTitle { float: none !important; flex: none; margin: 0 !important; line-height: 1; }
 html.bl-on #Head .SiteTitle a { color: var(--bl-ink) !important; font: 600 20px/1 var(--bl-display) !important; letter-spacing: .01em; }
@@ -269,6 +272,10 @@ html.bl-on #Body > .Row {
 html.bl-on #Body > .Row::before, html.bl-on #Body > .Row::after { display: none !important; }
 html.bl-on #Body > .Row.bl-no-panel { grid-template-columns: 224px minmax(0, 1fr); }
 html.bl-on #Body > .Row.bl-no-panel > #Panel { display: none; }
+/* The site now places its columns with grid areas ("content panel"). Turn those off so the rail, content and ads go in BetterLET's own columns. */
+html.bl-on #Body > .Row { grid-template-areas: none; }
+html.bl-on #Body .ContentColumn { grid-area: 1 / 2; }
+html.bl-on #Body #Panel { grid-area: 1 / 3; }
 html.bl-on .ContentColumn { grid-column: 2; grid-row: 1; width: auto !important; margin: 0 !important; min-width: 0; }
 /* The ad column rises beside the header island, so nothing ever sits over an ad. */
 html.bl-on #Panel { grid-column: 3; grid-row: 1; float: none !important; width: 260px !important; margin-top: calc(-1 * var(--bl-head) - 5px) !important; }
@@ -324,6 +331,9 @@ html.bl-on #Panel { grid-column: 3; grid-row: 1; float: none !important; width: 
 #bl-rail .Box { box-shadow: none !important; }
 #bl-rail .Box h4 { margin: 6px 0 6px !important; padding: 0 12px !important; background: none !important; border: 0 !important; color: var(--bl-muted) !important; font: 500 12px/1.3 var(--bl-display) !important; pointer-events: none; }
 #bl-rail .Box h4::before, #bl-rail .Box h4::after { display: none !important; }
+/* The site turned the Categories title into a toggle button for phones. In the rail it is a plain label. */
+#bl-rail .BoxCategories-Toggle { all: unset; color: inherit; font: inherit; }
+#bl-rail .BoxCategories-Toggle::before, #bl-rail .BoxCategories-Toggle::after { display: none !important; }
 #bl-rail .Aside { float: right; }
 /* Rail lists: My threads and Posted in. */
 .bl-rail-list { padding: 4px 0; background: var(--bl-surface); border: 1px solid var(--bl-line); border-radius: var(--bl-r-lg); }
@@ -954,6 +964,7 @@ html.bl-on .CommentForm, html.bl-on .FormWrapper, html.bl-on .FormTitleWrapper {
   html.bl-on #Head .SiteMenu { order: 5; flex: 1 1 100%; flex-wrap: wrap; }
   html.bl-on #Body > .Row, html.bl-on #Body > .Row.bl-no-panel { grid-template-columns: minmax(0, 1fr); }
   #bl-rail, html.bl-on .ContentColumn, html.bl-on #Panel { grid-column: 1; grid-row: auto; }
+  html.bl-on #Body :is(.ContentColumn, #Panel) { grid-area: auto / 1; }
   /* The site's HTML puts the ads first. Threads must come first. */
   html.bl-on .ContentColumn { order: 1; }
   html.bl-on #Panel { order: 2; }
