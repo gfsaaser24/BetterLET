@@ -1,5 +1,5 @@
 // The assistant panel: transcript, the tool loop, and settings.
-import { renderMarkdown, escapeHTML, extractToolCall, stripToolCall } from './util.js';
+import { renderMarkdown, escapeHTML, extractToolCall } from './util.js';
 import { runTool, setGap } from './tools.js';
 import * as store from './store.js';
 import { estimate, format as formatTokens, sum as sumTokens } from './tokens.js';
@@ -434,6 +434,8 @@ async function ask(text) {
       const index = state.view.indexOf(last);
       const onDelta = (value) => {
         const normalized = String(value || '');
+        // A tool call is not an answer. Hold the thinking state until it is parsed.
+        if (normalized.trimStart().startsWith('{')) return;
         patch(last, normalized);
       };
 
@@ -476,6 +478,11 @@ async function ask(text) {
 
       const call = extractToolCall(reply);
       if (!call) {
+        if (/^\s*\{\s*"tool"\s*:/.test(reply)) {
+          patch(last, 'The model asked for a tool this build does not have. Send the message again.');
+          persist();
+          return;
+        }
         const guarded = guardLinks(reply, sources);
         patch(last, guarded);
         state.history.push({ role: 'assistant', content: guarded });
@@ -483,7 +490,7 @@ async function ask(text) {
         return;
       }
 
-      const prose = stripToolCall(reply);
+      const prose = reply.replace(call.source, '').trim();
       if (prose) patch(last, prose);
       else {
         last.text = '';

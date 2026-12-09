@@ -1,4 +1,5 @@
 // Small shared helpers. No network and no storage.
+import { TOOL_NAMES } from './tools.js';
 
 export const escapeHTML = (value) =>
   String(value ?? '').replace(/[&<>"']/g, (character) => ({
@@ -94,7 +95,8 @@ export function renderMarkdown(source) {
   return html;
 }
 
-const isToolName = (name) => ['search_threads', 'list_threads', 'read_thread', 'read_user', 'categories'].includes(name);
+// Any tool the toolkit exports is legal here, so a new tool cannot be mistaken for prose.
+const isToolName = (name) => TOOL_NAMES.includes(name);
 
 /** Finds a single {"tool": "...", "args": {...}} object in a model reply. */
 export function extractToolCall(reply) {
@@ -135,7 +137,11 @@ export function extractToolCall(reply) {
     try {
       const value = JSON.parse(candidate);
       if (value && typeof value.tool === 'string' && isToolName(value.tool) && Object.keys(value).length <= 2) {
-        return { tool: value.tool, args: value.args && typeof value.args === 'object' ? value.args : {} };
+        return {
+          tool: value.tool,
+          args: value.args && typeof value.args === 'object' ? value.args : {},
+          source: candidate,
+        };
       }
     } catch {
       // Not this one.
@@ -143,11 +149,5 @@ export function extractToolCall(reply) {
   }
   return null;
 }
-
-export const stripToolCall = (reply) =>
-  String(reply ?? '')
-    .replace(/```(?:json)?\s*\{[\s\S]*?"tool"[\s\S]*?\}\s*```/g, '')
-    .replace(/\{\s*"tool"\s*:[\s\S]*?\}\s*$/m, '')
-    .trim();
 
 export const uuid = () => crypto.randomUUID();
