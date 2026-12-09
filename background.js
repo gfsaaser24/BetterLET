@@ -302,6 +302,8 @@ const askProvider = async (port, { provider, prompt, model, mode }) => {
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'bl-ai') return;
   let current = null;
+  // Called when a reply or an error is delivered, so the next question is accepted.
+  port.__release = () => { current = null; };
 
   port.onMessage.addListener((message) => {
     if (message?.type === 'ask') {
@@ -414,10 +416,13 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       if (message.type === 'bl-done') {
         port.postMessage({ type: 'done', text: message.text, usage: message.usage });
         requests.delete(message.id);
+        // The reply is delivered, so the panel may send the next round.
+        port.__release?.();
       }
       if (message.type === 'bl-error') {
         port.postMessage({ type: 'error', message: message.message });
         requests.delete(message.id);
+        port.__release?.();
       }
     } catch {
       requests.delete(message.id);
