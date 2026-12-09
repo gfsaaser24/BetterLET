@@ -65,15 +65,19 @@ export function parseSearch(html, base) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const results = [];
 
-  for (const row of doc.querySelectorAll('li.Item-Search, li.Item.Item-Search')) {
+  let rows = [...doc.querySelectorAll('li.Item-Search, li.Item.Item-Search')];
+  if (!rows.length) rows = [...doc.querySelectorAll('.SearchResults li, .DataList li.Item')];
+
+  for (const row of rows) {
     const link = row.querySelector('h3 a') || row.querySelector('a');
     if (!link) continue;
+    const summary = text(row.querySelector('.Summary, .Excerpt')) || text(row).slice(0, 320);
     results.push({
       title: text(link),
       url: absolute(link.getAttribute('href'), base),
-      author: text(row.querySelector('.MItem-Author')),
+      author: text(row.querySelector('.MItem-Author') || row.querySelector('.Author')),
       date: text(row.querySelector('.MItem-DateInserted')) || row.querySelector('time')?.getAttribute('datetime') || '',
-      summary: text(row.querySelector('.Summary')).slice(0, 300),
+      summary: summary.slice(0, 320),
     });
   }
 

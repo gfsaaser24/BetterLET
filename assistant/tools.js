@@ -24,39 +24,42 @@ const backOff = async () => {
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** One read at a time, spaced out. A block stops every tool for ten minutes. */
-async function get(url) {
+/** One read at a time, spaced out. Only a Cloudflare challenge stops every tool. */
+async function get(url, { session = false } = {}) {
   if (Date.now() < (await backoffUntil())) {
-    throw new Error('The forum asked us to slow down. Try again in ten minutes.');
+    throw new Error('The forum asked us to slow down. Try again in a few minutes.');
   }
   const wait = Math.max(0, lastAt + gap - Date.now());
   if (wait) await pause(wait);
 
+  const options = {
+    credentials: session ? 'include' : 'omit',
+    redirect: 'follow',
+    cache: 'no-store',
+    headers: { accept: 'text/html,application/xhtml+xml' },
+  };
+
   let response;
   try {
-    response = await fetch(url, {
-      credentials: 'omit',
-      redirect: 'follow',
-      cache: 'no-store',
-      headers: { accept: 'text/html,application/xhtml+xml' },
-    });
+    response = await fetch(url, options);
+    // One retry after a short pause, so a single 429 does not poison the session.
+    if (response.status === 429) {
+      await pause(2500);
+      response = await fetch(url, options);
+    }
   } catch (error) {
     throw new Error(`Could not reach ${new URL(url).host}. ${error.message}`);
   } finally {
     lastAt = Date.now();
   }
 
-  if (response.status === 429 || response.status === 503 || response.status === 403) {
-    await backOff();
-    throw new Error('The forum is rate limiting reads. Try again in ten minutes.');
-  }
-  if (!response.ok) throw new Error(`The forum returned ${response.status}.`);
-
-  const html = await response.text();
+  const html = await response.text().catch(() => '');
   if (/<title>\s*Just a moment|cf_chl_opt/.test(html)) {
     await backOff();
     throw new Error('Cloudflare stopped the read. Open the forum in a tab once, then try again.');
   }
+  if (response.status === 429) throw new Error('The forum is rate limiting reads. Wait a moment, then try again.');
+  if (!response.ok) throw new Error(`The forum returned ${response.status}.`);
   return html;
 }
 
@@ -154,7 +157,8 @@ const tools = {
     if (page > 1) params.set('Page', String(page));
 
     const url = `${site.base}/search?${params.toString()}`;
-    const parsed = parseSearch(await get(url), url);
+    // The forum serves search only to a signed-in session, so this one read uses it.
+    const parsed = parseSearch(await get(url, { session: true }), url);
     return {
       site: site.name,
       query,
