@@ -41,9 +41,11 @@
   // every background read stops for 10 minutes. popovers.js reads the same key.
   const BACKOFF_KEY = 'letBetter.backoff';
   const backingOff = () => { try { return Date.now() < +(localStorage.getItem(BACKOFF_KEY) || 0); } catch { return false; } };
-  const politeFetch = async (url, { background = true } = {}) => {
+  // anon: read the page signed out. A signed-in read of a thread counts as a view, and the forum then marks the
+  // thread read. Background reads of threads must never do that.
+  const politeFetch = async (url, { background = true, anon = false } = {}) => {
     if (background && backingOff()) throw new Error('BetterLET: waiting, the site asked to slow down');
-    const res = await fetch(url, { credentials: 'include' });
+    const res = await fetch(url, { credentials: anon ? 'omit' : 'include' });
     const asked = new URL(url, location.href).pathname;
     const bounced = res.redirected && new URL(res.url).pathname === '/categories' && asked !== '/categories';
     if (res.status === 429 || res.status === 503 || bounced) {
@@ -412,16 +414,24 @@
   const KEY = 'letBetter.v1';
   const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
   const saveState = (data) => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch {} };
+  // Two "opened" maps join by the newest time per thread. A tab left open must never write back an older time.
+  const mergeOpened = (a = {}, b = {}) => {
+    const out = { ...a };
+    for (const [id, t] of Object.entries(b)) if (!(out[id] >= t)) out[id] = t;
+    return out;
+  };
 
   // ---- thread page: show started + last comment, collapse signatures ----
   const threadId = +(location.pathname.match(/^\/discussion\/(\d+)/) || [])[1];
   if (threadId) {
     // Any way of reaching a thread counts as opening it.
-    const saved = load();
-    saveState({ ...saved, opened: { ...saved.opened, [threadId]: Date.now() } });
     const onPage1 = !/\/p\d+/.test(location.pathname) || /\/p1$/.test(location.pathname);
     const allTimes = [...document.querySelectorAll('time[datetime]')].map((t) => Date.parse(t.getAttribute('datetime')) || 0);
     const last = Math.max(0, ...allTimes);
+    // The newest comment on this page counts too, so a computer clock behind the forum's clock
+    // does not leave a thread you just read looking unread.
+    const saved = load();
+    saveState({ ...saved, opened: mergeOpened(saved.opened, { [threadId]: Math.max(Date.now(), last) }) });
     const box = document.createElement('div');
     box.id = 'lb-thread-dates';
     const paint = () => { box.innerHTML = `<b>Started:</b> ${fmt(started[threadId])} &nbsp;·&nbsp; <b>Last comment:</b> ${fmt(last)}`; };
@@ -476,7 +486,26 @@
     const options = document.querySelector('.ProfileOptions');
     if (options) card.appendChild(options);
     user.prepend(card);
-    const dl = user.querySelector('dl.About');
+    // The site's facts used to be a dl.About list. Now they are a table in div.About (th = label, td = value).
+    // Build the old list from the table, so the spec plate works on both.
+    let dl = user.querySelector('dl.About');
+    const rows = dl ? [] : [...user.querySelectorAll(':scope > .About tr')];
+    if (rows.length) {
+      dl = document.createElement('dl');
+      dl.className = 'About';
+      rows.forEach((tr) => {
+        const label = tr.querySelector('th')?.textContent.trim();
+        const value = tr.querySelector('td');
+        if (!label || !value) return;
+        const dt = document.createElement('dt');
+        dt.textContent = label;
+        const dd = document.createElement('dd');
+        // Roles come as separate tokens, so join them with commas.
+        const tokens = [...value.querySelectorAll('.tokenText')].map((t) => t.textContent.trim());
+        dd.textContent = tokens.length ? tokens.join(', ') : value.textContent.trim();
+        dl.append(dt, dd);
+      });
+    }
     if (dl) {
       [...dl.querySelectorAll(':scope > dt')].forEach((dt) => {
         const pair = document.createElement('div');
@@ -604,7 +633,10 @@
     const pageOf = (url) => politeFetch(url).then((r) => r.text()).then((html) => new DOMParser().parseFromString(html, 'text/html'));
     if (profile) {
       pageOf(profile).then((doc) => {
-        thanks.firstChild.textContent = doc.querySelector('dd.ReceivedThankCount')?.textContent.trim() || '0';
+        // Old profile pages: dd.ReceivedThankCount. New ones: the Thanked count in the profile menu.
+        const count = doc.querySelector('dd.ReceivedThankCount')?.textContent.trim()
+          || doc.querySelector('.BoxProfileFilter li.Thanked .Count')?.textContent.trim();
+        thanks.firstChild.textContent = count || '0';
       }).catch(() => { thanks.firstChild.textContent = '?'; });
     }
     const threads = (title, url) => {
@@ -652,7 +684,7 @@
 
   const state = Object.assign({ sort: 'reply', show: 'all', hideSeen: false, hidePinned: false, seen: {}, opened: {} }, load());
   const save = () => {
-    state.opened = { ...load().opened, ...state.opened };
+    state.opened = mergeOpened(load().opened, state.opened);
     saveState(state);
   };
 
@@ -694,9 +726,23 @@
   };
   const shows = (li) => ({ deals: kindOf(li) === 'deal', gifts: kindOf(li) === 'gift', nodeals: kindOf(li) !== 'deal' }[state.show] ?? true);
 
-  // Seen = you opened it (or marked it) and no new replies since. The forum's read flag does not count.
+  // Versions up to 1.33 read threads for their start dates while signed in, so the forum marked threads read that
+  // nobody opened. Those threads (a start date on file, never opened here) do not trust the Read mark until a reply
+  // newer than this update arrives.
+  if (!state.readSince) {
+    state.readSince = Date.now();
+    state.fetchedBefore = Object.keys(started).filter((id) => !state.opened[id]).map(Number);
+    save();
+  }
+  const fetchedEarlier = new Set(state.fetchedBefore || []);
+  const fetchedBefore = (li) => fetchedEarlier.has(idOf(li)) && replyTime(li) < state.readSince;
+
+  // Seen = you opened it (or marked it) and no new replies since, here or anywhere else. BetterLET's own record
+  // lives in one browser, so the forum's "Read" mark counts too: it means you opened the thread on any device and
+  // nothing is new. Only "Read" counts. "New" (never opened) and "Unread" (new replies) do not.
   const isSeen = (li) => {
     const id = idOf(li);
+    if (li.classList.contains('Read') && !li.querySelector('.HasNew') && !fetchedBefore(li)) return true;
     if (state.opened[id] >= replyTime(li)) return true;
     const rec = state.seen[id];
     return rec !== undefined && comments(li) <= rec;
@@ -919,7 +965,7 @@
       const id = idOf(li);
       if (started[id]) { paintDates(li); continue; }
       running++;
-      politeFetch(`/discussion/${id}`)
+      politeFetch(`/discussion/${id}`, { anon: true })
         .then((r) => r.text())
         .then((html) => {
           const t = firstPostTime(new DOMParser().parseFromString(html, 'text/html'));
@@ -1015,9 +1061,13 @@
   // A thread opened in another tab updates this list too.
   addEventListener('storage', (e) => {
     if (e.key !== KEY) return;
-    state.opened = { ...state.opened, ...load().opened };
+    state.opened = mergeOpened(state.opened, load().opened);
     render();
   });
+  // Coming back to the list (the Back button, or another tab) shows threads opened meanwhile as seen.
+  const refresh = () => { state.opened = mergeOpened(state.opened, load().opened); render(); };
+  addEventListener('pageshow', (e) => { if (e.persisted) refresh(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
 
   bar.querySelector('[data-a="markall"]').addEventListener('click', () => {
     list.querySelectorAll('li.ItemDiscussion:not(.lb-hide)').forEach(markSeen);
