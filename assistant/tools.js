@@ -117,6 +117,24 @@ const tools = {
       })),
     };
   },
+  /** Any read-only API path, run in the open tab. GET only. */
+  async forum_api(args) {
+    const path = String(args?.path || '').trim();
+    if (!path.startsWith('/api/v2/')) throw new Error('forum_api takes a path that starts with /api/v2/.');
+    if (!/^\/api\/v2\/[A-Za-z0-9\-._~/]*(?:\?[A-Za-z0-9\-._~=&%+,]*)?$/.test(path)) {
+      throw new Error('That path has characters this tool does not allow.');
+    }
+    if (/^\/api\/v2\/(authenticate|tokens|sessions)/i.test(path)) {
+      throw new Error('That path is not a read.');
+    }
+    const data = await api(path);
+    const json = JSON.stringify(data);
+    return {
+      path,
+      bytes: json.length,
+      json: json.length > 14000 ? `${json.slice(0, 14000)}…` : json,
+    };
+  },
 };
 
 export const TOOL_NAMES = Object.keys(tools);

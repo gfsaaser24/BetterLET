@@ -23,6 +23,8 @@ const SYSTEM = `You answer from the forum through three tools. Nothing else.
   Searches post bodies, newest first, inside the date window. Returns snippets with the thread id.
 - read_thread {"id":224737}
   The first post in full, with its image links, plus the first comments.
+- forum_api {"path":"/api/v2/categories?limit=20"}
+  Any read-only /api/v2 path, run in the open tab. Use it for categories, users, counts, and anything the three tools above do not cover.
 
 ## How to answer a deal question
 1. If the open page is a thread, call read_page and answer from it.
@@ -237,6 +239,7 @@ const toolName = (name) => ({
   read_page: 'Read the open page',
   search_posts: 'Searched posts',
   read_thread: 'Read a thread',
+  forum_api: 'Asked the forum API',
 }[name] || name);
 
 const renderEntry = (entry) => {
@@ -322,6 +325,7 @@ const describeCall = (call) => {
   const args = call.args || {};
   if (call.tool === 'search_posts') return args.query || '';
   if (call.tool === 'read_thread') return args.id ? `#${args.id}` : '';
+  if (call.tool === 'forum_api') return args.path || '';
   return '';
 };
 
