@@ -7,69 +7,6 @@
   let conversationId = null;
   let currentAbort = null;
 
-  const TOOLS = [
-    {
-      name: 'search_threads',
-      description: 'Search recent LowEndTalk or LowEndSpirit threads by title.',
-      input_schema: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', description: 'Words to look for in thread titles.' },
-          category: { type: 'string', description: 'Category slug, for example offers.' },
-          startPage: { type: 'number', description: 'First listing page to scan, 1 to 6.' },
-          pages: { type: 'number', description: 'How many listing pages to scan, 1 to 6.' },
-          site: { type: 'string', enum: ['let', 'les'], description: 'let is LowEndTalk, les is LowEndSpirit.' },
-        },
-        required: ['query'],
-      },
-    },
-    {
-      name: 'list_threads',
-      description: 'List the newest threads, or the newest threads in one category.',
-      input_schema: {
-        type: 'object',
-        properties: {
-          category: { type: 'string', description: 'Category slug, for example offers.' },
-          page: { type: 'number', description: '1 to 3.' },
-          site: { type: 'string', enum: ['let', 'les'] },
-        },
-      },
-    },
-    {
-      name: 'read_thread',
-      description: 'Read one thread and its first posts.',
-      input_schema: {
-        type: 'object',
-        properties: {
-          id: { type: 'string', description: 'Thread id.' },
-          page: { type: 'number', description: 'Post page, 1 to 6.' },
-          site: { type: 'string', enum: ['let', 'les'] },
-        },
-        required: ['id'],
-      },
-    },
-    {
-      name: 'read_user',
-      description: 'Read a member profile.',
-      input_schema: {
-        type: 'object',
-        properties: {
-          name: { type: 'string', description: 'Member name.' },
-          site: { type: 'string', enum: ['let', 'les'] },
-        },
-        required: ['name'],
-      },
-    },
-    {
-      name: 'categories',
-      description: 'List the forum categories.',
-      input_schema: {
-        type: 'object',
-        properties: { site: { type: 'string', enum: ['let', 'les'] } },
-      },
-    },
-  ];
-
   const post = (type, id, data = {}) => {
     try { chrome.runtime.sendMessage({ type, id, ...data }); } catch { /* tab closing */ }
   };

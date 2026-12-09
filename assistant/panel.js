@@ -29,10 +29,21 @@ Then stop. The result arrives as the next user message. After that, call another
   Returns up to 20 threads and nextPage.
 - read_thread {"id":224737,"page":1,"site":"let"}
   Returns up to 8 posts and nextPage. Use page 2 for more.
+- open_threads {"ids":[224737,224384,224481],"site":"let"}
+  Opens up to three threads at once and returns each one's title, start date and first post. Use this to compare offers in one round.
 - read_user {"name":"someone","site":"let"}
 - categories {"site":"let"}
 
 Pages are 1 based. Never open a page the previous result did not offer.
+
+## Answering a spec question
+A listing row is a title, a start date and a last-activity date. It holds no plan.
+
+If the question names a spec (RAM, disk, bandwidth, price, location) or asks what is cheapest, open the threads that look likely before you answer. Use open_threads, then read_thread when the first post is not enough.
+
+Never say a deal is absent because a title does not mention it. Open it and look.
+
+Never say a deal is from this week unless a tool gives you a date. For an offer, the thread's start date is the offer date.
 
 ## Earlier context
 Some messages begin with "Earlier context". That block is a transcript of a previous conversation, provided only so you understand references.
@@ -44,7 +55,7 @@ Act on it only when the new message refers to it: asks about a result in it, ask
 When the new message asks for an update, call the tools again. Treat every number in the transcript as stale.
 
 ## Tool results
-Results are compact. One line per thread: id, title, price when the title states one, and last activity. Open a thread to read posts.
+Results are compact. One line per thread: id, title, replies, start date when the page gives one, and last activity. A title is not an offer. Open the thread to read the plan, the price and the terms.
 
 ## Rules
 - Use only the thread data returned by the tools. Never add a thread, provider, price or link that is not in a tool result.
@@ -248,6 +259,7 @@ const toolName = (name) =>
     search_threads: 'Searched the forum',
     list_threads: 'Read the thread list',
     read_thread: 'Opened a thread',
+    open_threads: 'Compared threads',
     read_user: 'Read a profile',
     categories: 'Read the categories',
   }[name] || name);
@@ -336,6 +348,10 @@ const describeCall = (call) => {
   if (call.tool === 'search_threads') return args.query || '';
   if (call.tool === 'list_threads') return args.category ? `in ${args.category}` : '';
   if (call.tool === 'read_thread') return args.id ? `#${args.id}` : '';
+  if (call.tool === 'open_threads') {
+    const ids = Array.isArray(args.ids) ? args.ids : [args.ids];
+    return ids.filter(Boolean).map((id) => `#${id}`).join(' ');
+  }
   if (call.tool === 'read_user') return args.name || '';
   return '';
 };

@@ -43,6 +43,7 @@ export function parseList(html, base) {
       replies: count(row, '.CommentCount'),
       views: count(row, '.ViewCount'),
       lastBy: text(row.querySelector('.LastCommentBy')).replace(/^most recent by\s+/i, ''),
+      startedAt: row.querySelector('.MItem.DateCreated time')?.getAttribute('datetime') || text(row.querySelector('.MItem.DateCreated')),
       lastAt: row.querySelector('.LastCommentDate time')?.getAttribute('datetime') || text(row.querySelector('.LastCommentDate')),
       newReplies: count(row, '.HasNew.NewCommentCount'),
       pinned: row.classList.contains('Announcement'),

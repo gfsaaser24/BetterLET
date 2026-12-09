@@ -66,6 +66,7 @@ const compactThread = (thread) => ({
   id: thread.id,
   title: thread.title,
   replies: thread.replies,
+  ...(thread.startedAt ? { started: thread.startedAt } : {}),
   lastAt: thread.lastAt,
 });
 
@@ -145,6 +146,7 @@ const tools = {
       id,
       page,
       title: thread.title,
+      started: thread.posts[0]?.at || '',
       nextPage: thread.nextPage,
       posts: thread.posts.slice(0, 8).map((post) => ({
         author: post.author,
@@ -153,6 +155,35 @@ const tools = {
         ...(post.links?.length ? { links: post.links } : {}),
       })),
     };
+  },
+
+  /** Compare offers in one round: the title, the start date and the first post of each. */
+  async open_threads(args) {
+    const site = siteOf(args);
+    const raw = Array.isArray(args?.ids) ? args.ids : [args?.ids];
+    const ids = [...new Set(raw
+      .map((value) => String(value ?? '').match(/\d+/)?.[0])
+      .filter(Boolean))].slice(0, 3);
+    if (!ids.length) throw new Error('open_threads needs one to three thread ids.');
+
+    const threads = [];
+    for (const id of ids) {
+      const url = `${site.base}/discussion/${id}`;
+      try {
+        const thread = parseThread(await get(url), url);
+        const first = thread.posts[0] || {};
+        threads.push({
+          id,
+          title: thread.title,
+          started: first.at || '',
+          first: (first.body || '').slice(0, 700),
+          ...(first.links?.length ? { links: first.links } : {}),
+        });
+      } catch (error) {
+        threads.push({ id, error: error.message });
+      }
+    }
+    return { site: site.name, threads };
   },
 
   async read_user(args) {
