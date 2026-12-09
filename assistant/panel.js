@@ -418,13 +418,13 @@ async function ask(text) {
   const stateless = state.provider === 'chatgpt';
 
   // Built before the new message is added, so the transcript holds earlier turns only.
+  const earlier = stateless ? transcriptText() : '';
   let prompt;
   if (resuming) {
     prompt = resumePrompt(text);
     state.resuming = false;
     state.resumeApproved = false;
   } else if (stateless) {
-    const earlier = transcriptText();
     prompt = `${SYSTEM}\n\n---\n\n${earlier ? `${earlier}\n\n---\n\n` : ''}New message: ${text}`;
   } else {
     prompt = fresh ? `${SYSTEM}\n\n---\n\n${text}` : text;
@@ -435,6 +435,7 @@ async function ask(text) {
   if (!state.chat.title) state.chat.title = text.slice(0, 80);
 
   let last = null;
+  let scratch = '';
 
   try {
     for (let round = 0; round <= state.settings.rounds; round++) {
@@ -525,9 +526,13 @@ async function ask(text) {
       row.result = JSON.stringify(toolResult, null, 2);
       row.node.querySelector('pre').textContent = row.result;
 
-      prompt = toolPrompt(call, toolResult);
-      // ChatGPT has no conversation state, so the rules go out again on every call.
-      if (stateless) prompt = `${SYSTEM}\n\n---\n\n${prompt}`;
+      if (stateless) {
+        // No conversation state, so the question and every tool result go out again.
+        scratch += `\n\nTool result for ${call.tool}:\n${JSON.stringify(toolResult)}\n\nAnswer if you have enough, or call one more tool.`;
+        prompt = `${SYSTEM}\n\n---\n\n${earlier ? `${earlier}\n\n---\n\n` : ''}New message: ${text}${scratch}`;
+      } else {
+        prompt = toolPrompt(call, toolResult);
+      }
       state.history.push({ role: 'assistant', content: reply });
       state.history.push({ role: 'user', content: prompt });
       persist();
