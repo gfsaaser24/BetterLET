@@ -51,10 +51,12 @@ export function parseList(html, base) {
 
   const next = [...doc.querySelectorAll('.Pager a, a[rel="next"]')]
     .find((link) => /next/i.test(text(link)) || link.getAttribute('rel') === 'next');
+  const nextPage = Number((next?.getAttribute('href') || '').match(/\/p(\d+)/)?.[1]) || null;
 
   return {
     threads: threads.filter((thread) => thread.title),
     next: next ? absolute(next.getAttribute('href'), base) : null,
+    nextPage,
   };
 }
 
@@ -116,6 +118,7 @@ export function parseThread(html, base) {
 
   const next = [...doc.querySelectorAll('.Pager a, a[rel="next"]')]
     .find((link) => /next/i.test(text(link)) || link.getAttribute('rel') === 'next');
+  const nextPage = Number((next?.getAttribute('href') || '').match(/\/p(\d+)/)?.[1]) || null;
 
   return {
     title,
@@ -125,6 +128,7 @@ export function parseThread(html, base) {
     views: number(text(doc.querySelector('.ViewCount'))),
     posts,
     next: next ? absolute(next.getAttribute('href'), base) : null,
+    nextPage,
   };
 }
 

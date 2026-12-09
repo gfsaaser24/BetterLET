@@ -2,6 +2,8 @@
 import { renderMarkdown, escapeHTML, extractToolCall, stripToolCall } from './util.js';
 import { runTool, setGap } from './tools.js';
 import { hasSession } from './claude.js';
+import * as store from './store.js';
+import { estimate, format as formatTokens, sum as sumTokens } from './tokens.js';
 
 const $ = (selector) => document.querySelector(selector);
 const log = $('#log');
@@ -22,33 +24,49 @@ const empty = $('#empty');
 const promptBox = $('#prompt');
 const sendButton = $('#send');
 const modelSelect = $('#model');
+const modelQuick = $('#model-quick');
 const customInput = $('#custom');
 
-const SYSTEM = `I am going to give you a set of read only tools. Here is how to drive them.
+const SYSTEM = `You have read only tools for two forums: LowEndTalk ("let") and LowEndSpirit ("les"). Use them for any live data.
 
-To call a tool, reply with one JSON object and nothing else:
+## Calling a tool
+Reply with one JSON object and nothing else:
 {"tool":"tool_name","args":{...}}
 
-Then stop. The result comes back as the next user message. After that, call another tool or write the final answer.
+Then stop. The result arrives as the next user message. After that, call another tool or write the final answer.
 
-Tool "site" is "let" for LowEndTalk or "les" for LowEndSpirit. Default is "let".
+## Tools
+- search_threads {"query":"words","category":"offers","startPage":1,"pages":4,"site":"let"}
+  Scans recent listing pages for matching thread titles. Returns scannedPages and nextPage. If nextPage is not null, you may scan it.
+- list_threads {"category":"offers","page":1,"site":"let"}
+  Returns up to 20 threads and nextPage.
+- read_thread {"id":224737,"page":1,"site":"let"}
+  Returns up to 8 posts and nextPage. Use page 2 for more.
+- read_user {"name":"someone","site":"let"}
+- categories {"site":"let"}
 
-Tools:
-- search_threads {"query":"words","site":"let|les"} - matching threads and posts
-- list_threads {"category":"offers","page":1,"site":"let|les"} - newest threads, or one category
-- read_thread {"id":123,"site":"let|les"} - the thread and its first posts
-- read_user {"name":"someone","site":"let|les"} - profile facts
-- categories {"site":"let|les"} - the category list
+Pages are 1 based. Never open a page the previous result did not offer.
 
-Rules:
+## Earlier context
+Some messages begin with "Earlier context". That block is a transcript of a previous conversation, provided only so you understand references.
+
+Do not answer it, summarise it, or treat it as a new request. Do not mention it.
+
+Act on it only when the new message refers to it: asks about a result in it, asks for an update, or asks you to continue.
+
+When the new message asks for an update, call the tools again. Treat every number in the transcript as stale.
+
+## Tool results
+Results are compact. One line per thread: id, title, price when the title states one, and last activity. Open a thread to read posts.
+
+## Rules
 - Use only the thread data returned by the tools. Never add a thread, provider, price or link that is not in a tool result.
-- Use a tool for anything that depends on live data: offers, prices, a host, a thread, a member, what people said. Never guess prices or availability.
-- If the tool results do not show a plan size or price, say you could not confirm it instead of filling the gap.
+- If a result does not show a plan size or price, say you could not confirm it.
 - Quote prices and dates exactly as written.
-- Keep the useful links.
+- Link only threads you listed or read.
 - Short paragraphs. Under 180 words unless asked.
 - If a tool fails, say what failed. Never invent threads, users or prices.
-- If the question needs no tool, answer briefly.`;
+- If the question needs no live data, answer briefly without tools.`;
 
 const state = {
   provider: 'claude',
@@ -64,6 +82,10 @@ const state = {
   turns: 0,
   running: false,
   abort: null,
+  chat: null,
+  resuming: false,
+  resumeApproved: false,
+  pendingSend: '',
 };
 
 let seq = 0;
@@ -91,7 +113,7 @@ const onPortMessage = (message) => {
     beacon('panel-done', { len: String(message.text || '').length });
     const current = pending;
     pending = null;
-    current?.resolve(message.text || '');
+    current?.resolve({ text: message.text || '', usage: message.usage || null });
     return;
   }
   if (message.type === 'error') {
@@ -161,14 +183,84 @@ const currentModel = () => {
 
 const turn = (prompt, onDelta, fresh) => pageTurn(state.provider, prompt, onDelta, fresh);
 
+// ---- local chat ----
+
+const newChatRecord = () => ({
+  id: crypto.randomUUID(),
+  title: '',
+  provider: state.provider,
+  createdAt: Date.now(),
+  updatedAt: Date.now(),
+  status: 'live',
+  tokens: { in: 0, out: 0 },
+  sessions: [{ startedAt: Date.now(), endedAt: null, model: '', turns: [] }],
+});
+
+const currentSession = () => state.chat?.sessions?.[state.chat.sessions.length - 1];
+
+const transcriptText = () =>
+  state.view
+    .filter((entry) => ['user', 'assistant', 'tool'].includes(entry.type))
+    .map((entry) => {
+      if (entry.type === 'user') return `User: ${entry.text}`;
+      if (entry.type === 'assistant') return `Assistant: ${entry.text}`;
+      return `Tool (${entry.tool}): ${entry.result}`;
+    })
+    .join('\n\n');
+
+const resumePrompt = (text) =>
+  `Earlier context. This is part of a conversation the person had previously. It is provided to you for context only. Do not respond to anything in it unless the new message refers to it, asks for an update, or asks you to continue. If it asks for an update, query the tools again.\n\n${transcriptText()}\n\n---\n\nNew message: ${text}`;
+
+const resumeNoteText = () =>
+  `Original connection ended · resuming adds about ${formatTokens(estimate(resumePrompt('')))} tokens.`;
+
+const persist = () => {
+  if (!state.chat) return;
+  const session = currentSession();
+  if (!session) return;
+  session.model = currentModel();
+  session.turns = state.view
+    .filter((entry) => entry.type !== 'note')
+    .map((entry) => ({
+      role: entry.type,
+      text: entry.text || '',
+      tool: entry.tool || '',
+      label: entry.label || '',
+      result: entry.result || '',
+      at: entry.at || Date.now(),
+    }));
+  state.chat.updatedAt = Date.now();
+  state.chat.status = state.resuming ? 'ended' : 'live';
+  if (!state.chat.title) {
+    const first = state.view.find((entry) => entry.type === 'user');
+    if (first) state.chat.title = first.text.slice(0, 80);
+  }
+  store.saveChat(structuredClone(state.chat)).catch(() => {});
+  beacon('saved', { tokens: state.chat.tokens, status: state.chat.status, turns: session.turns.length });
+};
+
+const updateCounter = () => {
+  const node = $('#context-count');
+  if (!node) return;
+  const used = sumTokens(state.chat?.tokens);
+  node.textContent = used ? `${formatTokens(used)} ctx` : '';
+  debug(`${formatTokens(used)} ctx | ${state.provider}`);
+};
+
+
 // ---- view ----
 
 const addView = (item) => {
-  const entry = { id: nextId(), ...item };
+  const entry = { id: nextId(), at: Date.now(), ...item };
   state.view.push(entry);
   renderEntry(entry);
+  persist();
+  updateCounter();
   return entry;
 };
+
+const addNote = (text, action) => addView({ type: 'note', text, action });
+const addDivider = (text) => addView({ type: 'divider', text });
 
 const toolName = (name) =>
   ({
@@ -200,6 +292,27 @@ const renderEntry = (entry) => {
     node.querySelector('details').addEventListener('toggle', (event) => {
       entry.open = event.target.open;
     });
+  } else if (entry.type === 'note') {
+    node.className = 'turn turn-note';
+    const label = document.createElement('span');
+    label.textContent = entry.text;
+    node.append(label);
+    if (entry.action === 'resume') {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ghost tiny';
+      button.textContent = 'Resume';
+      button.addEventListener('click', () => {
+        state.resumeApproved = false;
+        promptBox.focus();
+      });
+      node.append(button);
+    }
+  } else if (entry.type === 'divider') {
+    node.className = 'turn turn-divider';
+    const label = document.createElement('span');
+    label.textContent = entry.text;
+    node.append(label);
   }
 
   log.append(node);
@@ -247,7 +360,7 @@ const describeCall = (call) => {
 };
 
 const toolPrompt = (call, result) => {
-  const body = JSON.stringify(result, null, 0).slice(0, 12000);
+  const body = JSON.stringify(result, null, 0);
   return `Tool result for ${call.tool}:\n${body}\n\nAnswer if you have enough, or call one more tool.`;
 };
 
@@ -264,6 +377,7 @@ const collectIds = (value, set) => {
     return;
   }
   if (typeof value === 'object') {
+    if (value.id && value.title) set.add(String(value.id));
     for (const item of Object.values(value)) collectIds(item, set);
   }
 };
@@ -296,15 +410,25 @@ async function ask(text) {
   setRunning(true);
   state.abort = new AbortController();
 
+  if (!state.chat) state.chat = newChatRecord();
   addView({ type: 'user', text });
   state.history.push({ role: 'user', content: text });
+  if (!state.chat.title) state.chat.title = text.slice(0, 80);
 
   if (state.provider === 'claude' && !currentModel()) {
     await loadClaudeModels();
   }
 
-  const fresh = state.turns === 0;
-  let prompt = fresh ? `${SYSTEM}\n\n---\n\n${text}` : text;
+  const resuming = state.resuming;
+  const fresh = resuming || state.turns === 0;
+  let prompt;
+  if (resuming) {
+    prompt = resumePrompt(text);
+    state.resuming = false;
+    state.resumeApproved = false;
+  } else {
+    prompt = fresh ? `${SYSTEM}\n\n---\n\n${text}` : text;
+  }
   let last = null;
 
   try {
@@ -316,9 +440,9 @@ async function ask(text) {
         patch(last, normalized);
       };
 
-      let reply;
+      let result;
       try {
-        reply = await turn(prompt, onDelta, fresh && round === 0);
+        result = await turn(prompt, onDelta, fresh && round === 0);
       } catch (error) {
         if (error.name === 'AbortError') {
           if (!last.text) last.node?.remove();
@@ -336,9 +460,20 @@ async function ask(text) {
       }
 
       state.turns += 1;
-      reply = String(reply || '').trim();
+      const reply = String(result?.text || '').trim();
+      const usage = result?.usage;
+      if (usage?.in || usage?.out) {
+        state.chat.tokens.in += usage.in || 0;
+        state.chat.tokens.out += usage.out || 0;
+      } else {
+        state.chat.tokens.in += estimate(prompt);
+        state.chat.tokens.out += estimate(reply);
+      }
+      updateCounter();
+
       if (!reply) {
         patch(last, 'No reply came back. Try again.');
+        persist();
         return;
       }
 
@@ -348,6 +483,7 @@ async function ask(text) {
         beacon('answer', { text: guarded.slice(0, 500) });
         patch(last, guarded);
         state.history.push({ role: 'assistant', content: guarded });
+        persist();
         return;
       }
 
@@ -366,21 +502,22 @@ async function ask(text) {
         result: 'Reading',
       });
 
-      let result;
+      let toolResult;
       try {
-        result = await runTool(call.tool, call.args);
+        toolResult = await runTool(call.tool, call.args);
       } catch (error) {
-        result = { error: error.message };
+        toolResult = { error: error.message };
       }
 
-      collectIds(result, sources);
+      collectIds(toolResult, sources);
 
-      row.result = JSON.stringify(result, null, 2).slice(0, 6000);
+      row.result = JSON.stringify(toolResult, null, 2);
       row.node.querySelector('pre').textContent = row.result;
 
-      prompt = toolPrompt(call, result);
+      prompt = toolPrompt(call, toolResult);
       state.history.push({ role: 'assistant', content: reply });
       state.history.push({ role: 'user', content: prompt });
+      persist();
     }
   } catch (error) {
     addView({ type: 'error', text: error.message || String(error) });
@@ -390,6 +527,8 @@ async function ask(text) {
     setRunning(false);
     state.abort = null;
     pending = null;
+    persist();
+    updateCounter();
     scrollDown();
   }
 }
@@ -403,31 +542,44 @@ const paintProvider = () => {
   paintModels();
 };
 
-const paintModels = () => {
-  const list = state.models[state.provider] || [];
-  modelSelect.textContent = '';
+const fillSelect = (select, list, placeholder, withCustom = false) => {
+  if (!select) return;
+  select.textContent = '';
   if (!list.length) {
     const option = document.createElement('option');
     option.value = '';
-    option.textContent = state.provider === 'chatgpt' ? 'Use the model on the page' : 'No model found';
-    modelSelect.append(option);
+    option.textContent = placeholder;
+    select.append(option);
+    return;
   }
   for (const model of list) {
     const option = document.createElement('option');
     option.value = model.id;
     option.textContent = model.name;
-    modelSelect.append(option);
+    select.append(option);
   }
-  modelSelect.value = state.settings.model[state.provider] || list[0]?.id || '';
+  if (withCustom && state.provider !== 'chatgpt') {
+    const custom = document.createElement('option');
+    custom.value = '__custom__';
+    custom.textContent = 'Custom model…';
+    select.append(custom);
+  }
+};
+
+const paintModels = () => {
+  const list = state.models[state.provider] || [];
+  const placeholder = state.provider === 'chatgpt' ? 'Page model' : 'No model found';
+  const chosen = state.settings.model[state.provider] || list[0]?.id || '';
+
+  fillSelect(modelSelect, list, placeholder);
+  fillSelect(modelQuick, list, placeholder, true);
+
+  modelSelect.value = chosen;
+  modelQuick.value = state.settings.custom[state.provider] ? '__custom__' : chosen;
   customInput.value = state.settings.custom[state.provider] || '';
 
-  const model = currentModel();
-  $('#model-label').textContent = state.provider === 'chatgpt'
-    ? 'ChatGPT uses the model on its page'
-    : model
-      ? model
-      : 'No model yet';
-  debug(`${state.provider} | ${list.length} models | ${model || 'none'}`);
+  debug(`${state.provider} | ${list.length} models | ${currentModel() || 'none'}`);
+  updateCounter();
 };
 
 const FALLBACK_MODELS = [
@@ -471,7 +623,7 @@ async function refresh(force) {
   markStatus(false);
   try {
     if (state.provider === 'claude') {
-      const ready = await claude.hasSession();
+      const ready = await hasSession();
       if (!ready) {
         markStatus(false);
         setStatus('Open claude.ai and sign in once');
@@ -524,7 +676,10 @@ const load = async () => {
 document.querySelectorAll('.switch button').forEach((button) => {
   button.addEventListener('click', () => {
     if (state.running) return;
-    state.provider = button.dataset.provider;
+    if (state.provider !== button.dataset.provider) {
+      state.provider = button.dataset.provider;
+      if (state.view.length) newChat();
+    }
     paintProvider();
     refresh(false);
   });
@@ -541,22 +696,132 @@ $('#refresh').addEventListener('click', () => refresh(true));
 
 const newChat = () => {
   if (state.running) return;
+  if (state.chat) {
+    state.chat.status = 'ended';
+    const session = currentSession();
+    if (session && !session.endedAt) session.endedAt = Date.now();
+    persist();
+  }
   state.view = [];
   state.history = [];
   state.turns = 0;
+  state.resuming = false;
+  state.resumeApproved = false;
+  state.pendingSend = '';
   sources.clear();
+  state.chat = newChatRecord();
   log.textContent = '';
   empty.hidden = false;
   post({ type: 'reset', provider: state.provider });
   $('#settings').close();
+  updateCounter();
   promptBox.focus();
 };
 
 $('#new-chat').addEventListener('click', newChat);
 $('#new-chat-2').addEventListener('click', newChat);
 
+const loadChat = async (chat) => {
+  if (state.running) return;
+  if (state.chat) {
+    state.chat.status = 'ended';
+    const session = currentSession();
+    if (session && !session.endedAt) session.endedAt = Date.now();
+    persist();
+  }
+
+  state.chat = chat;
+  if (chat.status === 'live') {
+    chat.status = 'ended';
+    const session = chat.sessions[chat.sessions.length - 1];
+    if (session && !session.endedAt) session.endedAt = Date.now();
+    await store.saveChat(chat);
+  }
+
+  state.provider = chat.provider || 'claude';
+  state.view = [];
+  state.history = [];
+  state.turns = 0;
+  state.resuming = true;
+  state.resumeApproved = false;
+  sources.clear();
+  log.textContent = '';
+  empty.hidden = true;
+
+  const session = chat.sessions[chat.sessions.length - 1];
+  for (const turn of session?.turns || []) {
+    if (!turn.role || turn.role === 'note') continue;
+    const entry = {
+      id: nextId(),
+      at: turn.at || Date.now(),
+      type: turn.role,
+      text: turn.text || '',
+      tool: turn.tool || '',
+      label: turn.label || '',
+      result: turn.result || '',
+    };
+    state.view.push(entry);
+    if (entry.text || entry.type === 'tool') renderEntry(entry);
+  }
+
+  addNote(resumeNoteText(), 'resume');
+  paintProvider();
+  updateCounter();
+  $('#history-dialog').close();
+  refresh(false).catch(() => {});
+};
+
+const openHistory = async () => {
+  const chats = await store.allChats().catch(() => []);
+  const box = $('#history-list');
+  box.textContent = '';
+
+  if (!chats.length) {
+    const line = document.createElement('p');
+    line.className = 'hint';
+    line.textContent = 'No saved chats yet.';
+    box.append(line);
+  }
+
+  for (const chat of chats) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'history-item';
+    const title = document.createElement('b');
+    title.textContent = chat.title || 'Untitled chat';
+    const meta = document.createElement('span');
+    const date = new Date(chat.updatedAt || Date.now()).toLocaleDateString();
+    meta.textContent = `${chat.provider === 'chatgpt' ? 'ChatGPT' : 'Claude'} · ${date} · ${formatTokens(sumTokens(chat.tokens))} tokens`;
+    button.append(title, meta);
+    button.addEventListener('click', () => loadChat(chat));
+    box.append(button);
+  }
+
+  $('#history-dialog').showModal();
+};
+
+$('#history').addEventListener('click', openHistory);
+$('#history-close').addEventListener('click', () => $('#history-dialog').close());
+$('#history-new').addEventListener('click', () => {
+  $('#history-dialog').close();
+  newChat();
+});
+
 modelSelect.addEventListener('change', () => {
   state.settings.model[state.provider] = modelSelect.value;
+  state.settings.custom[state.provider] = '';
+  customInput.value = '';
+  paintModels();
+  save();
+});
+
+modelQuick.addEventListener('change', () => {
+  if (modelQuick.value === '__custom__') {
+    $('#gear').click();
+    setTimeout(() => customInput.focus(), 60);
+    return;
+  }
+  state.settings.model[state.provider] = modelQuick.value;
   state.settings.custom[state.provider] = '';
   customInput.value = '';
   paintModels();
@@ -610,9 +875,40 @@ $('#composer').addEventListener('submit', (event) => {
   }
   const text = promptBox.value.trim();
   if (!text) return;
+
+  if (state.resuming && !state.resumeApproved) {
+    state.pendingSend = text;
+    const cost = formatTokens(estimate(resumePrompt('')));
+    $('#resume-text').textContent = `Resuming this thread will add about ${cost} tokens from the previous conversation. If you do not need that history, start a new thread instead.`;
+    $('#resume-dialog').showModal();
+    return;
+  }
+
   promptBox.value = '';
   grow();
   ask(text);
+});
+
+$('#resume-ok').addEventListener('click', () => {
+  $('#resume-dialog').close();
+  state.resumeApproved = true;
+  const text = state.pendingSend;
+  state.pendingSend = '';
+  const cost = formatTokens(estimate(resumePrompt('')));
+  addDivider(`Chat previously closed. Resuming adds about ${cost} tokens.`);
+  promptBox.value = '';
+  grow();
+  ask(text);
+});
+
+$('#resume-start-new').addEventListener('click', () => {
+  $('#resume-dialog').close();
+  const text = state.pendingSend;
+  state.pendingSend = '';
+  newChat();
+  promptBox.value = text;
+  grow();
+  promptBox.focus();
 });
 
 chrome.runtime.sendMessage({ type: 'bl-panel-ready' }).catch(() => {});
@@ -629,6 +925,7 @@ const params = new URLSearchParams(location.search);
 const selftest = params.get('selftest');
 const askParam = params.get('ask');
 const ask2Param = params.get('ask2');
+const freshParam = params.get('fresh');
 
 const runAsk = async (text) => {
   debug('ask: start');
@@ -644,6 +941,40 @@ const runAsk = async (text) => {
   try {
     await load();
     paintProvider();
+
+    const last = await store.latestChat();
+    if (!freshParam && last && last.sessions?.length) {
+      state.chat = last;
+      if (last.status === 'live') {
+        last.status = 'ended';
+        const session = last.sessions[last.sessions.length - 1];
+        if (session && !session.endedAt) session.endedAt = Date.now();
+        await store.saveChat(last);
+      }
+      state.view = [];
+      const session = last.sessions[last.sessions.length - 1];
+      for (const turn of session.turns || []) {
+        if (!turn.role || turn.role === 'note') continue;
+        const entry = {
+          id: nextId(),
+          at: turn.at || Date.now(),
+          type: turn.role,
+          text: turn.text || '',
+          tool: turn.tool || '',
+          label: turn.label || '',
+          result: turn.result || '',
+        };
+        state.view.push(entry);
+        if (entry.text || entry.type === 'tool' || entry.type === 'divider') renderEntry(entry);
+      }
+      state.resuming = true;
+      state.turns = 0;
+      addNote(resumeNoteText(), 'resume');
+      updateCounter();
+    } else {
+      state.chat = newChatRecord();
+    }
+
     await refresh(false);
     debug(`ready | ${state.provider} | ${state.models[state.provider].length} models`);
 

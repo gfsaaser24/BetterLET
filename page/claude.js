@@ -15,6 +15,9 @@
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Words to look for in thread titles.' },
+          category: { type: 'string', description: 'Category slug, for example offers.' },
+          startPage: { type: 'number', description: 'First listing page to scan, 1 to 6.' },
+          pages: { type: 'number', description: 'How many listing pages to scan, 1 to 6.' },
           site: { type: 'string', enum: ['let', 'les'], description: 'let is LowEndTalk, les is LowEndSpirit.' },
         },
         required: ['query'],
@@ -39,6 +42,7 @@
         type: 'object',
         properties: {
           id: { type: 'string', description: 'Thread id.' },
+          page: { type: 'number', description: 'Post page, 1 to 6.' },
           site: { type: 'string', enum: ['let', 'les'] },
         },
         required: ['id'],
@@ -174,6 +178,7 @@
       let first = true;
       let native = null;
       let nativeJson = '';
+      const usage = { in: 0, out: 0 };
 
       const beat = setInterval(() => note('alive', { len: sent.length, events }), 8000);
 
@@ -228,6 +233,16 @@
           return;
         }
         if (event.error?.message) throw new Error(event.error.message);
+
+        const messageUsage = event.message?.usage;
+        if (messageUsage) {
+          if (typeof messageUsage.input_tokens === 'number') usage.in = messageUsage.input_tokens;
+          if (typeof messageUsage.output_tokens === 'number') usage.out = messageUsage.output_tokens;
+        }
+        if (event.usage) {
+          if (typeof event.usage.input_tokens === 'number') usage.in = event.usage.input_tokens;
+          if (typeof event.usage.output_tokens === 'number') usage.out = event.usage.output_tokens;
+        }
       };
 
       for (;;) {
@@ -247,9 +262,10 @@
       if (native?.name) {
         sent = JSON.stringify({ tool: native.name, args: native.args || {} });
       }
-      post2('bl-done', { text: sent });
+      note('usage', { in: usage.in, out: usage.out });
+      post2('bl-done', { text: sent, usage });
     } catch (error) {
-      if (error.name === 'AbortError') post2('bl-done', { text: '' });
+      if (error.name === 'AbortError') post2('bl-done', { text: '', usage });
       else post2('bl-error', { message: error.message });
     } finally {
       currentAbort = null;

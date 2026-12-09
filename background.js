@@ -142,13 +142,14 @@ const askProvider = async (port, { provider, prompt, fresh, model }) => {
   const tabId = await ensureTab(provider);
   beacon('tab', { provider, tabId });
 
-  if (fresh) {
+  if (fresh && provider === 'chatgpt') {
     await chrome.tabs.update(tabId, { url: `${origin}/` });
     await new Promise((resolve) => setTimeout(resolve, 900));
   }
 
   await waitReady(tabId, origin);
   await inject(tabId, provider);
+  if (fresh && provider === 'claude') await sendToTab(tabId, { type: 'bl-reset' });
   beacon('inject', { provider });
 
   requests.set(id, port);
@@ -260,7 +261,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     try {
       if (message.type === 'bl-delta') port.postMessage({ type: 'delta', text: message.text });
       if (message.type === 'bl-done') {
-        port.postMessage({ type: 'done', text: message.text, conversationId: message.conversationId });
+        port.postMessage({ type: 'done', text: message.text, usage: message.usage, conversationId: message.conversationId });
         requests.delete(message.id);
         port.__clearCurrent?.();
       }

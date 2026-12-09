@@ -32,6 +32,7 @@
 - **Fits every screen:** wide monitors, older laptops, and phones
 - **Respects the ads:** ads always show, and nothing conflicts with your own ad blocker
 - **One-click updates:** alerts, a built-in changelog, and every file checked before install
+- **Assistant side panel:** ask about the forums, using the Claude or ChatGPT account you are already signed into, with read-only forum tools (Chromium)
 
 ## Install
 

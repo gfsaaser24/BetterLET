@@ -60,6 +60,15 @@ async function get(url) {
   return html;
 }
 
+const MAX_PAGE = 6;
+
+const compactThread = (thread) => ({
+  id: thread.id,
+  title: thread.title,
+  replies: thread.replies,
+  lastAt: thread.lastAt,
+});
+
 const tools = {
   async search_threads(args) {
     const site = siteOf(args);
@@ -68,20 +77,24 @@ const tools = {
 
     const words = query.toLowerCase().split(/\s+/).filter((word) => word.length > 2);
     const slug = String(args?.category || '').trim().replace(/^\/+|\/+$/g, '');
-    const pages = [1, 2, 3, 4];
+    const startPage = Math.max(1, Math.min(MAX_PAGE, Number(args?.startPage) || 1));
+    const pages = Math.max(1, Math.min(MAX_PAGE, Number(args?.pages) || 4));
+    const endPage = Math.min(MAX_PAGE, startPage + pages - 1);
     const found = new Map();
+    let scannedPages = 0;
 
-    for (const page of pages) {
+    for (let page = startPage; page <= endPage; page++) {
       const path = slug ? `/categories/${encodeURIComponent(slug)}` : '/discussions';
       const url = `${site.base}${path}${page > 1 ? `/p${page}` : ''}`;
       try {
         const parsed = parseList(await get(url), site.base);
+        scannedPages += 1;
         for (const thread of parsed.threads) found.set(thread.url, thread);
       } catch (error) {
         if (!found.size) throw error;
         break;
       }
-      if (found.size >= 80) break;
+      if (found.size >= 120) break;
     }
 
     const scored = [...found.values()]
@@ -95,17 +108,18 @@ const tools = {
     return {
       site: site.name,
       query,
-      scanned: found.size,
-      matches: scored.slice(0, 12).map((item) => item.thread),
+      scannedPages,
+      nextPage: endPage < MAX_PAGE ? endPage + 1 : null,
+      matches: scored.slice(0, 12).map((item) => compactThread(item.thread)),
       note: scored.length
-        ? 'Titles only. Open a thread to read what people actually said.'
-        : 'No title matched. Try fewer words, a category, or list_threads.',
+        ? 'Titles only. Open a thread to read posts.'
+        : 'No title matched. Try fewer words, another category, or list_threads.',
     };
   },
 
   async list_threads(args) {
     const site = siteOf(args);
-    const page = Math.max(1, Math.min(3, Number(args?.page) || 1));
+    const page = Math.max(1, Math.min(MAX_PAGE, Number(args?.page) || 1));
     const slug = String(args?.category || '').trim().replace(/^\/+|\/+$/g, '');
     const path = slug ? `/categories/${encodeURIComponent(slug)}` : '/discussions';
     const url = `${site.base}${path}${page > 1 ? `/p${page}` : ''}`;
@@ -114,9 +128,8 @@ const tools = {
       site: site.name,
       category: slug || 'all',
       page,
-      url,
-      threads: parsed.threads.slice(0, 20),
-      next: parsed.next,
+      nextPage: parsed.nextPage,
+      threads: parsed.threads.slice(0, 20).map(compactThread),
     };
   },
 
@@ -124,18 +137,21 @@ const tools = {
     const site = siteOf(args);
     const id = String(args?.id || '').match(/\d+/)?.[0];
     if (!id) throw new Error('read_thread needs a thread id.');
-    const url = `${site.base}/discussion/${id}`;
+    const page = Math.max(1, Math.min(MAX_PAGE, Number(args?.page) || 1));
+    const url = `${site.base}/discussion/${id}${page > 1 ? `/p${page}` : ''}`;
     const thread = parseThread(await get(url), url);
     return {
       site: site.name,
       id,
+      page,
       title: thread.title,
-      category: thread.category,
-      url,
-      replies: thread.replies,
-      views: thread.views,
-      posts: thread.posts.slice(0, 8),
-      next: thread.next,
+      nextPage: thread.nextPage,
+      posts: thread.posts.slice(0, 8).map((post) => ({
+        author: post.author,
+        at: post.at,
+        body: post.body.slice(0, 700),
+        ...(post.links?.length ? { links: post.links } : {}),
+      })),
     };
   },
 
@@ -148,9 +164,8 @@ const tools = {
     return {
       site: site.name,
       name: profile.name || name,
-      url,
       facts: profile.facts,
-      threads: profile.threads,
+      threads: profile.threads.slice(0, 5).map((thread) => ({ title: thread.title, url: thread.url })),
     };
   },
 
@@ -159,8 +174,10 @@ const tools = {
     const url = `${site.base}/categories`;
     return {
       site: site.name,
-      url,
-      categories: parseCategories(await get(url), site.base).slice(0, 40),
+      categories: parseCategories(await get(url), site.base).slice(0, 30).map((category) => ({
+        name: category.name,
+        threads: category.threads,
+      })),
     };
   },
 };

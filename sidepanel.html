@@ -13,6 +13,7 @@
       <button type="button" role="tab" data-provider="claude" aria-selected="true"><span class="led"></span>Claude</button>
       <button type="button" role="tab" data-provider="chatgpt" aria-selected="false"><span class="led"></span>ChatGPT</button>
     </div>
+    <button type="button" id="history" aria-haspopup="dialog">Chats</button>
     <button type="button" id="gear" aria-haspopup="dialog">Settings</button>
   </header>
 
@@ -30,10 +31,41 @@
     <textarea id="prompt" rows="1" placeholder="Ask about a host, a deal, a thread" autocomplete="off"></textarea>
     <div class="composer-row">
       <button type="button" class="ghost tiny" id="new-chat-2" title="New chat">New</button>
-      <span id="model-label">No model yet</span>
+      <select id="model-quick" aria-label="Model"></select>
+      <span id="context-count"></span>
       <button type="submit" id="send" class="primary">Send</button>
     </div>
   </form>
+
+  <dialog id="history-dialog" aria-label="Previous chats">
+    <div class="sheet">
+      <header>
+        <strong>Chats</strong>
+        <button type="button" class="ghost" id="history-close">Done</button>
+      </header>
+      <div class="sheet-body">
+        <div class="actions" style="margin-bottom:12px">
+          <button type="button" class="primary" id="history-new">New chat</button>
+        </div>
+        <div id="history-list" class="history-list"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="resume-dialog" aria-label="Resume this chat">
+    <div class="sheet">
+      <header>
+        <strong>Resume this chat</strong>
+      </header>
+      <div class="sheet-body">
+        <p id="resume-text"></p>
+        <div class="actions">
+          <button type="button" class="ghost" id="resume-start-new">Start new</button>
+          <button type="button" class="primary" id="resume-ok">Resume anyway</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="settings" aria-label="Assistant settings">
     <div class="sheet">
