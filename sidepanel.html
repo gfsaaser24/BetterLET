@@ -113,6 +113,24 @@
         </div>
         <p class="hint" style="margin-top:-8px">The gap is how long the assistant waits between reads of the forums. The forums ask for slow reads.</p>
 
+        <div class="field-row">
+          <div class="field">
+            <label for="open-with">When the panel opens</label>
+            <select id="open-with">
+              <option value="claude">Claude</option>
+              <option value="chatgpt">ChatGPT</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="reopen">Last chat</label>
+            <select id="reopen">
+              <option value="off">Start a new chat</option>
+              <option value="on">Reopen the last chat</option>
+            </select>
+          </div>
+        </div>
+        <p class="hint" style="margin-top:-8px">Reopening brings back the earlier conversation. Sending a message in it resends that history, which costs tokens. The panel says how many before it sends.</p>
+
         <div class="actions">
           <button type="button" class="ghost" id="refresh">Refresh models</button>
           <button type="button" class="ghost" id="new-chat">New chat</button>
@@ -120,7 +138,7 @@
 
         <div class="field" style="margin-top:20px">
           <label>How it works</label>
-          <p class="hint">Both providers run in a hidden tab of their own site, so the session your browser already holds does the work. Nothing is copied, saved or sent anywhere else. Every forum read is signed out and paced.</p>
+          <p class="hint">Claude is asked from a page of its own site, and ChatGPT through Sign in with ChatGPT, by a small companion program on this computer. Your session does the work. No password or key is stored in the extension. Forum reads run inside a forum tab you already have open, so they use your forum sign-in and open no tab.</p>
         </div>
       </div>
     </div>

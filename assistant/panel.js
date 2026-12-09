@@ -86,6 +86,9 @@ const state = {
     custom: { claude: '', chatgpt: '' },
     rounds: 6,
     gap: 1200,
+    // Which provider the panel opens on, and whether the last chat comes back.
+    openWith: 'claude',
+    reopen: 'off',
   },
   models: { claude: [], chatgpt: [] },
   claudeLive: false,
@@ -735,6 +738,8 @@ const load = async () => {
   setGap(state.settings.gap);
   $('#rounds').value = String(state.settings.rounds ?? 6);
   $('#gap').value = String(state.settings.gap ?? 1200);
+  $('#open-with').value = state.settings.openWith === 'chatgpt' ? 'chatgpt' : 'claude';
+  $('#reopen').value = state.settings.reopen === 'on' ? 'on' : 'off';
 };
 
 // ---- events ----
@@ -912,6 +917,16 @@ $('#gap').addEventListener('change', (event) => {
   save();
 });
 
+$('#open-with').addEventListener('change', (event) => {
+  state.settings.openWith = event.target.value === 'chatgpt' ? 'chatgpt' : 'claude';
+  save();
+});
+
+$('#reopen').addEventListener('change', (event) => {
+  state.settings.reopen = event.target.value === 'on' ? 'on' : 'off';
+  save();
+});
+
 for (const button of document.querySelectorAll('.suggest')) {
   button.addEventListener('click', () => {
     promptBox.value = button.textContent.trim();
@@ -989,9 +1004,13 @@ setInterval(() => {
 (async () => {
   try {
     await load();
+
+    // The panel opens on the provider chosen in settings.
+    state.provider = state.settings.openWith === 'chatgpt' ? 'chatgpt' : 'claude';
     paintProvider();
 
-    const last = await store.latestChat();
+    // The last chat comes back only when the setting asks for it.
+    const last = state.settings.reopen === 'on' ? await store.latestChat() : null;
     if (last && last.sessions?.length) {
       state.chat = last;
       if (last.status === 'live') {
