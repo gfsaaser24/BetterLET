@@ -13,7 +13,7 @@
 
   // The composer is a rich text editor. Its label changes with the page: "Ask ChatGPT" on a
   // new chat, "Temporary chat" in temporary mode. The editor class is the same in both.
-  const composer = () => document.querySelector('.ProseMirror[contenteditable="true"], div[contenteditable="true"][aria-label="Ask ChatGPT"], div[contenteditable="true"]');
+  const composer = () => document.querySelector('.ProseMirror[contenteditable="true"], div[contenteditable="true"]');
   const sendButton = () => document.querySelector('button[aria-label="Send"]');
   const stopButton = () => document.querySelector('button[aria-label*="Stop" i]');
 
@@ -22,24 +22,24 @@
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  // The composer is a rich text editor. Setting its text or select-all does not register
-  // with the site. A paste event does, so the message arrives the way a pasted message would.
-  const pasteInto = (box, text) => {
+  /** Puts text in the composer the way the editor expects: through its input event.
+   *  A synthetic paste event is dropped by the site on a long message. */
+  const insertText = (box, text) => {
     box.focus();
+    // Select everything, so any text already in the box is replaced.
     const selection = window.getSelection();
     const range = document.createRange();
     range.selectNodeContents(box);
     selection.removeAllRanges();
     selection.addRange(range);
 
-    const data = new DataTransfer();
-    data.setData('text/plain', text);
-    const event = new ClipboardEvent('paste', {
-      bubbles: true,
-      cancelable: true,
-      clipboardData: data,
-    });
-    box.dispatchEvent(event);
+    // A newline in the message must become a new line in the editor.
+    const lines = String(text).split('\n');
+    document.execCommand('insertText', false, lines[0]);
+    for (const line of lines.slice(1)) {
+      document.execCommand('insertParagraph');
+      if (line) document.execCommand('insertText', false, line);
+    }
   };
 
   // The site takes a moment to register a long message before the send button wakes up.
@@ -67,21 +67,18 @@
       }
 
       const before = turns().length;
-      // The site can drop a paste. Check the box, and paste again if the text did not land.
-      let button = null;
-      for (let attempt = 0; attempt < 3 && !button; attempt++) {
-        pasteInto(box, prompt);
-        button = await waitReady(box, attempt === 2 ? 30000 : 8000);
-        if (!button && (box.innerText || '').trim() !== prompt.trim()) {
-          // The text did not land. Clear the box and try once more.
-          box.focus();
-          document.execCommand('selectAll', false, null);
-          document.execCommand('delete', false, null);
-          await sleep(300);
-        }
-      }
+      insertText(box, prompt);
+      const button = await waitReady(box);
       if (!button) throw new Error('ChatGPT did not accept the message. Press New, then send again.');
-      button.click();
+
+      // Click the button the way a person would: at its own centre, through the mouse
+      // events the site listens for.
+      const rect = button.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+        button.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y }));
+      }
 
       // The reply streams into the page. Read the newest assistant turn until it stops changing.
       const startedAt = Date.now();
@@ -122,7 +119,11 @@
       return { ok: true, navigated: true };
     }
     const box = composer();
-    if (box) pasteInto(box, '');
+    if (box) {
+      box.focus();
+      document.execCommand('selectAll', false, null);
+      document.execCommand('delete', false, null);
+    }
     return { ok: true, navigated: false };
   };
 
