@@ -155,7 +155,9 @@ const forumPage = async (path) => {
         const clone = main.cloneNode(true);
         // Navigation, ads and images are not content.
         clone.querySelectorAll('script, style, nav, header, footer, .Ads, .Ad, iframe, img, noscript').forEach((node) => node.remove());
-        return { status: response.status, url: response.url, text: (clone.textContent || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim() };
+        // The text is what the page tools show. The HTML is kept for tools that read
+        // the page's own structure, such as a member profile.
+        return { status: response.status, url: response.url, html, text: (clone.textContent || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim() };
       } catch (error) {
         return { status: 0, error: String(error) };
       }

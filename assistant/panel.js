@@ -28,7 +28,7 @@ const SYSTEM = `You answer questions about LowEndTalk and LowEndSpirit from live
 - search_posts {"query":"2GB","days":7,"offers":true}
   Searches post bodies within a number of days. Set "offers":true for a deal question. The forum reads a space as two words, so if one spelling comes back empty try another: "2GB", "2 GB", "2048MB".
 - read_user {"name":"someone"}
-  One member: joined, last active, counts, link.
+  One member, by name or by id: joined, last active, counts, roles, link.
 - user_threads {"userId":273524}
   A member's threads.
 - user_comments {"userId":273524}
@@ -42,7 +42,9 @@ const SYSTEM = `You answer questions about LowEndTalk and LowEndSpirit from live
 - read_conversation {"id":12345}
   One conversation, with every message.
 - bookmarks {}
-  The threads you bookmarked.
+  The threads you bookmarked, each with its whole first post.
+- notifications {}
+  How many notifications and private messages you have unread.
 - providers {"search":"hosting"}
   The provider directory: each provider, its representative, its offers and votes.
 - leaderboard {"period":"month"}
@@ -294,6 +296,7 @@ const toolName = (name) => ({
   inbox: 'Read the inbox',
   read_conversation: 'Read a conversation',
   bookmarks: 'Read the bookmarks',
+  notifications: 'Read unread counts',
   providers: 'Read the provider directory',
   leaderboard: 'Read the leaderboard',
   read_forum_page: 'Read a forum page',
@@ -330,6 +333,8 @@ const toolSummary = (tool, result) => {
   if (Array.isArray(result.threads)) return `${result.threads.length} thread${result.threads.length === 1 ? '' : 's'}`;
   if (Array.isArray(result.comments)) return `${result.comments.length} comment${result.comments.length === 1 ? '' : 's'}`;
   if (Array.isArray(result.conversations)) return `${result.conversations.length} conversation${result.conversations.length === 1 ? '' : 's'}`;
+  if (Array.isArray(result.bookmarks)) return `${result.bookmarks.length} bookmark${result.bookmarks.length === 1 ? '' : 's'}`;
+  if (typeof result.notifications === 'number') return `${result.notifications} notifications, ${result.messages} messages unread`;
   if (Array.isArray(result.categories)) return `${result.categories.length} categories`;
   if (result.post) return `${formatTokens(tokensOfText(result.post))} tokens`;
   if (result.text) return `${formatTokens(tokensOfText(result.text))} tokens of text`;

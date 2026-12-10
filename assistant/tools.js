@@ -76,9 +76,28 @@ const tools = {
     return page(`/messages/${id}`);
   },
 
-  /** The threads you bookmarked. */
-  async bookmarks() {
-    return page('/discussions/bookmarked');
+  /** Your unread counts: notifications and private messages. The site has no page for
+   *  notifications, so the counts come from the signed-in member's own record. */
+  async notifications() {
+    const me = await api('/api/v2/users/me');
+    return {
+      notifications: me.countUnreadNotifications ?? 0,
+      messages: me.countUnreadConversations ?? 0,
+      threads: me.countDiscussions ?? 0,
+      comments: me.countComments ?? 0,
+    };
+  },
+
+  /** The threads you bookmarked, each with its whole first post. */
+  async bookmarks(args) {
+    const site = siteOf(args);
+    const limit = Math.min(100, idOf(args?.limit) || 30);
+    const me = await api('/api/v2/users/me');
+    const rows = records(await api(`/api/v2/discussions?bookmarkUserID=${me.userID}&limit=${limit}`));
+    return {
+      site: site.name,
+      bookmarks: await Promise.all(rows.map((item) => wholeThread(site, item))),
+    };
   },
 
   /** The provider directory: each provider, its representative, its offers and votes. */
@@ -244,29 +263,74 @@ const tools = {
     };
   },
 
-  /** One member by id or name. */
+  /** One member by id or name. A name has no API address, so the member's profile page is
+   *  loaded and read, the same way the extension's hover card does. */
   async read_user(args) {
     const site = siteOf(args);
     const name = String(args?.name || '').trim().replace(/^@/, '');
     const id = idOf(args?.id);
     if (!id && !name) throw new Error('read_user needs a name or an id.');
-    const found = id
-      ? await api(`/api/v2/users/${id}`)
-      : records(await api(`/api/v2/users?name=${encodeURIComponent(name)}&limit=5`)).find((u) => u.name?.toLowerCase() === name.toLowerCase());
-    if (!found) throw new Error(`No member named ${name}.`);
+
+    if (id) {
+      const found = await api(`/api/v2/users/${id}`);
+      return {
+        site: site.name,
+        id: found.userID,
+        name: found.name,
+        url: found.url,
+        joined: found.dateInserted || '',
+        lastActive: found.dateLastActive || '',
+        threads: found.countDiscussions,
+        comments: found.countComments,
+        posts: found.countPosts,
+        visits: found.countVisits,
+        points: found.points,
+        banned: Boolean(found.banned),
+      };
+    }
+
+    const profile = await chrome.runtime.sendMessage({ type: 'bl-forum-page', path: `/profile/${encodeURIComponent(name)}` });
+    if (!profile) throw new Error('The assistant worker did not answer.');
+    if (profile.error) throw new Error(String(profile.error).slice(0, 200));
+    if (profile.status >= 400) throw new Error(`No member named ${name}.`);
+    const html = profile.html || '';
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+
+    const facts = {};
+    doc.querySelectorAll('.User .About tr').forEach((tr) => {
+      const label = tr.querySelector('th')?.textContent.trim();
+      const value = tr.querySelector('td');
+      if (!label || !value || label in facts) return;
+      const tokens = [...value.querySelectorAll('.tokenText')].map((t) => t.textContent.trim());
+      facts[label] = tokens.length ? tokens.join(', ') : value.textContent.trim();
+    });
+    // A count can be written in shorthand on the page, such as 6.9K for 6,900.
+    const count = (cls) => {
+      const text = String(doc.querySelector(`.BoxProfileFilter .${cls} .Count, .BoxProfileFilter a[href*="/profile/${cls.toLowerCase()}/"] .Count`)?.textContent || '0').trim();
+      const match = text.replace(/,/g, '').match(/([\d.]+)\s*([KMB])?/i);
+      if (!match) return 0;
+      const scale = { K: 1e3, M: 1e6, B: 1e9 }[String(match[2] || '').toUpperCase()] || 1;
+      return Math.round(Number(match[1]) * scale);
+    };
+    const shown = doc.querySelector('.User h1')?.textContent.trim() || name;
+    // The profile page carries no id for the member itself, only cards for other members,
+    // and the forum ignores a name in the thread filter. So a name lookup has no id.
+    // The count of threads and comments is still read from the page.
+    const userId = 0;
+
     return {
       site: site.name,
-      id: found.userID,
-      name: found.name,
-      url: found.url,
-      joined: found.dateInserted || '',
-      lastActive: found.dateLastActive || '',
-      threads: found.countDiscussions,
-      comments: found.countComments,
-      posts: found.countPosts,
-      visits: found.countVisits,
-      points: found.points,
-      banned: Boolean(found.banned),
+      id: userId,
+      name: shown,
+      url: `${site.base}/profile/${encodeURIComponent(name)}`,
+      joined: facts.Joined || '',
+      lastActive: facts['Last Active'] || '',
+      threads: count('Discussions'),
+      comments: count('Comments'),
+      roles: facts.Roles || '',
+      thanked: facts.Thanked || '',
+      banned: false,
+      note: userId ? '' : 'Found by name. The forum gives no member id for a name, so user_threads and user_comments need the id from elsewhere.',
     };
   },
 
