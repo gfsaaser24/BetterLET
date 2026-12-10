@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BetterLET Assistant</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header id="bar">
+    <img src="icons/icon32.png" alt="" width="18" height="18">
+    <div class="switch" role="tablist" aria-label="Model provider">
+      <button type="button" role="tab" data-provider="chatgpt" aria-selected="true"><span class="led"></span>ChatGPT</button>
+    </div>
+    <button type="button" id="history" aria-haspopup="dialog">Chats</button>
+    <button type="button" id="gear" aria-haspopup="dialog">Settings</button>
+  </header>
+
+  <div id="empty">
+    <p class="eyebrow">Ask about the forums</p>
+    <p class="lede">Reads LowEndTalk and LowEndSpirit with your own account. Read only.</p>
+    <button type="button" class="suggest">What are this week's cheapest 2 GB VPS deals?</button>
+    <button type="button" class="suggest">Any giveaways right now?</button>
+    <button type="button" class="suggest">Which hosts are people recommending right now?</button>
+    <button type="button" class="suggest">Summarise this thread</button>
+  </div>
+
+  <main id="log" aria-live="polite"></main>
+
+  <form id="composer">
+    <textarea id="prompt" rows="1" placeholder="Ask about a host, a deal, a thread" autocomplete="off"></textarea>
+    <div class="composer-row">
+      <button type="button" class="ghost tiny" id="new-chat-2" title="New chat">New</button>
+      <select id="model-quick" aria-label="Model"></select>
+      <span id="context-count"></span>
+      <button type="submit" id="send" class="primary">Send</button>
+    </div>
+  </form>
+
+  <dialog id="history-dialog" aria-label="Previous chats">
+    <div class="sheet">
+      <header>
+        <strong>Chats</strong>
+        <button type="button" class="ghost" id="history-close">Done</button>
+      </header>
+      <div class="sheet-body">
+        <div class="actions" style="margin-bottom:12px">
+          <button type="button" class="primary" id="history-new">New chat</button>
+        </div>
+        <div id="history-list" class="history-list"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="resume-dialog" aria-label="Resume this chat">
+    <div class="sheet">
+      <header>
+        <strong>Resume this chat</strong>
+      </header>
+      <div class="sheet-body">
+        <p id="resume-text"></p>
+        <div class="actions">
+          <button type="button" class="ghost" id="resume-start-new">Start new</button>
+          <button type="button" class="primary" id="resume-ok">Resume anyway</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="settings" aria-label="Assistant settings">
+    <div class="sheet">
+      <header>
+        <strong>Assistant</strong>
+        <button type="button" class="ghost" id="close-settings">Done</button>
+      </header>
+      <div class="sheet-body">
+        <p class="status-line"><span class="led" id="status-led"></span><span id="status-text">Checking your sessions</span></p>
+
+        <div class="field">
+          <label for="model">Model</label>
+          <select id="model"></select>
+          <p class="hint" id="model-hint">The list comes from your own account.</p>
+        </div>
+
+        <div class="field">
+          <label for="custom">Or type a model id</label>
+          <input id="custom" type="text" spellcheck="false" placeholder="Leave empty to use the list">
+          <p class="hint">Useful when the account shows a model the list does not.</p>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="rounds">Tool rounds</label>
+            <select id="rounds">
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="6">6</option>
+              <option value="8">8</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="gap">Read gap</label>
+            <select id="gap">
+              <option value="600">0.6 s</option>
+              <option value="1200">1.2 s</option>
+              <option value="2000">2 s</option>
+              <option value="3000">3 s</option>
+            </select>
+          </div>
+        </div>
+        <p class="hint" style="margin-top:-8px">The gap is how long the assistant waits between reads of the forums. The forums ask for slow reads.</p>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="open-with">When the panel opens</label>
+            <select id="open-with">
+              <option value="chatgpt">ChatGPT</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="reopen">Last chat</label>
+            <select id="reopen">
+              <option value="off">Start a new chat</option>
+              <option value="on">Reopen the last chat</option>
+            </select>
+          </div>
+        </div>
+        <p class="hint" style="margin-top:-8px">Reopening brings back the earlier conversation. Sending a message in it resends that history, which costs tokens. The panel says how many before it sends.</p>
+
+        <div class="field">
+          <label for="chatgpt-mode">How ChatGPT is asked</label>
+          <select id="chatgpt-mode">
+            <option value="companion">Sign in with ChatGPT (official)</option>
+            <option value="engine">Inside the extension, no tab</option>
+            <option value="temporary">Temporary chat in a background tab</option>
+          </select>
+          <p class="hint">The official sign-in sends each message on its own, so a long chat resends its history every round. Inside the extension runs ChatGPT in a hidden page with no tab. You sign in to ChatGPT there once. The temporary chat keeps one conversation open in a background tab. None of them appear in your ChatGPT history.</p>
+          <div class="actions" style="margin-top:10px">
+            <button type="button" class="ghost" id="chatgpt-signin">Sign in to ChatGPT for the no-tab mode</button>
+          </div>
+          <p class="hint" id="chatgpt-signin-hint">The no-tab mode keeps its own ChatGPT sign-in, separate from the one in your browser. Use the button once.</p>
+        </div>
+
+        <div class="actions">
+          <button type="button" class="ghost" id="refresh">Refresh models</button>
+          <button type="button" class="ghost" id="new-chat">New chat</button>
+        </div>
+
+        <div class="field" style="margin-top:20px">
+          <label>How it works</label>
+          <p class="hint">ChatGPT is asked through Sign in with ChatGPT, by a small companion program on this computer, or from inside the extension. Your session does the work. No password or key is stored in the extension. Forum reads run inside a forum tab you already have open, so they use your forum sign-in and open no tab.</p>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="assistant/panel.js"></script>
+</body>
+</html>

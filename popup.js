@@ -10,6 +10,15 @@
     document.getElementById('notice').hidden = !waiting;
     if (waiting) document.getElementById('notice-text').textContent = `Version ${latest.version} is ready.`;
   };
+  document.getElementById('assistant').addEventListener('click', async () => {
+    try {
+      const window_ = await chrome.windows.getCurrent();
+      await chrome.sidePanel.open({ windowId: window_.id });
+    } catch {
+      await chrome.runtime.sendMessage({ type: 'bl-open-assistant' });
+    }
+    window.close();
+  });
   paint((await chrome.storage.local.get('latest')).latest);
   await chrome.runtime.sendMessage({ type: 'bl-check' });
   paint((await chrome.storage.local.get('latest')).latest);

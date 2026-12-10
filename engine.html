@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>BetterLET assistant engine</title>
+<!--
+  An invisible extension page. It holds the ChatGPT page in a frame and drives it, so no
+  browser tab or window is needed. The worker starts it and talks to it by message.
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; }
+  iframe { display: block; width: 100%; height: 100%; border: 0; }
+</style>
+<iframe id="page" src="https://chatgpt.com/?temporary-chat=true" allow="clipboard-read; clipboard-write"></iframe>
+<script src="engine.js"></script>

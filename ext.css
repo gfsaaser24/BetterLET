@@ -22,6 +22,9 @@ code { font-size: 13px; }
 .bl-page section { margin-top: 14px; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
 .bl-page iframe { height: 420px; margin-top: 14px; }
 .bl-popup { width: 360px; padding: 10px; }
+.bl-popup #assistant-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.bl-popup #assistant-row button { margin-top: 0; }
+.bl-popup #assistant-row .muted { font-size: 11px; }
 .bl-popup #notice { margin-top: 8px; padding: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
 .bl-popup #notice p { margin: 0; }
 .bl-popup iframe { height: 340px; margin-top: 8px; }

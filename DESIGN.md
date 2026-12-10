@@ -60,6 +60,20 @@ One gear to the left of the search box, in every design. Its menu holds Design (
 
 `/discussions#dashboard`, linked in the top menu when signed in. It shows counts, then My threads and Bookmarks with new replies first. It only reads list pages, and it never opens the notifications page by itself.
 
+## Assistant
+
+A side panel, not a page. No tab, no overlay, no floating bubble: it lives where the browser puts side panels and survives tab switches. Chromium only, because Firefox has no side panel API.
+
+The panel is one column: status bar, transcript, composer. The transcript holds four kinds of row: your message, the answer, a tool row, and a rule. Tool rows are closed `details`, so a long read never pushes the answer off screen. The rule marks where a closed chat ended and carries the token cost of resuming it.
+
+The model picker sits in the composer, not behind the gear, because the model changes the answer and the answer is what the user came for. Opus 5.5 is the default and Fable is filtered out.
+
+Transport: the panel asks the provider's own page to make the request, so the browser's existing session applies and no key is stored. Claude chats are created with `is_temporary: true`. Chats are kept in IndexedDB (`betterlet-assistant`), not `chrome.storage`, which has a small quota and no per-record index.
+
+The tool loop is a JSON convention, not native tool blocks: `{"tool":"...","args":{...}}` in the reply, a compact result as the next message. Claude's `/completion` endpoint accepts custom `tools` but exposes no `tool_result` channel, and `tool_choice` is rejected.
+
+Trust: a markdown link survives only if its thread id came back from a tool, and the number of removed links is shown. Forum data comes from the site's own JSON API (`/api/v2/`), called from inside a forum tab that is already open, so the call carries the user's session and opens nothing.
+
 ## V2 trial
 
 The design choice is in the settings gear. It is saved in `letBetter.design`. V2 matches LowEndBox: General Sans from Fontshare, 16px text, green `#05872f`, 2px corners, thin gray borders, a white page on mint, no glass, no rack rails, round avatars.

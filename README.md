@@ -32,6 +32,7 @@
 - **Fits every screen:** wide monitors, older laptops, and phones
 - **Respects the ads:** ads always show, and nothing conflicts with your own ad blocker
 - **One-click updates:** alerts, a built-in changelog, and every file checked before install
+- **Assistant side panel:** ask about the forums, using the Claude account you are already signed into, with read-only forum tools (Chromium)
 
 ## Install
 
@@ -99,9 +100,27 @@ You can do this later: the gear has **Updates and changelog**, and the toolbar m
 
 Your settings are kept across updates. Files come only from this repo at the release tag, and each is checked against its SHA-256 hash before anything is written.
 
+## Assistant
+
+Chromium only. Open it from the toolbar menu or with `Alt+Shift+A`. It docks on the right and answers questions about either forum from live data. It reads the page you have open, searches post bodies, opens a thread in full, and can ask the forum's own API for counts, members and categories.
+
+It uses the Claude session already open in this browser. There is no second login and no key to paste. BetterLET never reads your cookie or password: it asks Claude from Claude's own page, the way the site does.
+
+- **Model:** a picker sits in the chat bar. Opus 5.5 is the default, and Custom takes any model id.
+- **Temporary chats:** each Claude chat starts temporary, so it does not appear in your Claude history.
+- **Chats:** saved on this computer only. **Chats** lists them; open one to read it.
+- **Resume:** a resumed chat re-sends its history, and the panel says what that costs in tokens before it sends. The counter in the chat bar is the running total.
+- **Sources:** a link is kept only if a tool returned that thread. Anything else is removed and counted.
+
+The assistant reads the forum page you already have open, in your own session. It makes no extra request and opens no tab. Answers come from that page only. When a listing does not hold the plan, the assistant says so instead of guessing.
+
 ## Privacy
 
-Your settings stay in your browser. BetterLET checks for updates every 6 hours at its own Cloudflare Worker, which sees your IP address like any website does. Updates download from this GitHub repo. V2 loads its font from Fontshare. Browser permissions: storage and alarms.
+Your settings stay in your browser. BetterLET checks for updates every 6 hours at its own Cloudflare Worker, which sees your IP address like any website does. Updates download from this GitHub repo. V2 loads its font from Fontshare.
+
+The assistant sends your question and the forum text it reads to the model you pick. Claude is asked from Claude's own page, under the session you already have there. ChatGPT is asked through Sign in with ChatGPT, by a small companion that runs on this computer and holds the tokens. BetterLET reads no cookie, password, or key, and stores no token. Chats are stored in this browser only. Forum reads run inside a forum tab you already have open, so they use your forum session and add no tab.
+
+Browser permissions: storage, alarms, side panel, scripting, and tabs.
 
 ## Development
 
