@@ -225,6 +225,18 @@ const ensureEngine = async () => {
   });
 };
 
+/** Opens one visible page for signing in to ChatGPT inside the extension.
+ *  It shares the hidden page's storage, so the sign-in carries over. */
+const openChatGptSignIn = async () => {
+  await ensureEngine();
+  const existing = await chrome.tabs.query({ url: chrome.runtime.getURL('signin.html') });
+  if (existing[0]?.id) {
+    await chrome.tabs.update(existing[0].id, { active: true });
+    return;
+  }
+  await chrome.tabs.create({ url: chrome.runtime.getURL('signin.html'), active: true });
+};
+
 const sendViaEngine = async (port, message) => {
   const answer = await new Promise((resolve) => {
     chrome.runtime.sendMessage({ ...message, id }, (result) => {
@@ -434,6 +446,21 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return true;
   }
 
+  if (message?.type === 'bl-chatgpt-signin') {
+    openChatGptSignIn()
+      .then(() => respond({ ok: true }))
+      .catch((error) => respond({ ok: false, error: error.message }));
+    return true;
+  }
+
+  if (message?.type === 'bl-signin-state') {
+    // The sign-in page reports the state while it is open, and the worker keeps the last one.
+    chrome.storage.local.get('bl.chatgpt.signedIn')
+      .then((state) => respond({ signedIn: state['bl.chatgpt.signedIn'] === true }))
+      .catch(() => respond({ signedIn: false }));
+    return true;
+  }
+
   if (message?.type === 'bl-forum-api') {
     forumApi(message.path)
       .then((data) => respond({ data }))
@@ -446,6 +473,23 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       .then((result) => respond(result))
       .catch((error) => respond({ error: error.message }));
     return true;
+  }
+
+  if (message?.type === 'bl-engine-log' && message.stage === 'signed-in-state') {
+    // The engine says whether ChatGPT is signed in on its hidden page.
+    if (message.signedIn !== undefined) {
+      chrome.storage.local.set({ 'bl.chatgpt.signedIn': message.signedIn === true }).catch(() => {});
+    }
+    return false;
+  }
+
+  if (message?.type === 'bl-signin-report') {
+    // The sign-in page reports the state. On a successful sign-in, the hidden engine page
+    // is reloaded so that it picks up the new sign-in.
+    const signedIn = message.signedIn === true;
+    chrome.storage.local.set({ 'bl.chatgpt.signedIn': signedIn }).catch(() => {});
+    if (signedIn) chrome.runtime.sendMessage({ type: 'bl-engine-reload' }).catch(() => {});
+    return false;
   }
 
   // Streaming messages from the Claude page.

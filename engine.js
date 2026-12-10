@@ -27,13 +27,22 @@
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  /** Waits until the page inside the frame can be scripted and has its message box. */
+  /** Waits for the page inside the frame to load. Returns whether it has a message box,
+   *  which is the sign that ChatGPT is signed in. */
   const ready = async (timeout = 60000) => {
     const until = Date.now() + timeout;
     while (Date.now() < until) {
       try {
         const d = doc();
-        if (d && find(COMPOSER)) return d;
+        if (d && d.readyState !== 'loading') {
+          // Give the app a moment to draw after the document loads.
+          const drawn = Date.now() + 15000;
+          while (Date.now() < drawn) {
+            if (find(COMPOSER)) return true;
+            await sleep(300);
+          }
+          return false;
+        }
       } catch { /* frame still loading, or on another origin */ }
       await sleep(300);
     }
@@ -57,10 +66,11 @@
   };
 
   const send = async ({ id, prompt }) => {
-    await ready();
+    const signedIn = await ready();
     const d = doc();
+    // No message box means ChatGPT is signed out on the hidden page.
+    if (!signedIn) throw new Error('ChatGPT is not signed in for the no-tab mode. Open Settings and press Sign in to ChatGPT.');
     const box = find(COMPOSER);
-    if (!box) throw new Error('ChatGPT has no message box yet. Wait a moment, then try again.');
 
     const doneBefore = all(DONE).length;
     const previous = all(REPLY).at(-1)?.innerText?.trim() || '';
@@ -103,13 +113,6 @@
     throw new Error('ChatGPT did not finish in four minutes.');
   };
 
-  const reset = async () => {
-    // A fresh temporary chat. The address is what puts the page in temporary mode.
-    frame.src = 'https://chatgpt.com/?temporary-chat=true';
-    await sleep(1500);
-    return { ok: true };
-  };
-
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (message?.type === 'bl-engine-ask') {
       // The request stays open until the reply is complete, so the answer carries the text.
@@ -118,9 +121,12 @@
         .catch((error) => respond({ ok: false, error: error.message }));
       return true;
     }
-    if (message?.type === 'bl-engine-reset') {
-      reset().then(respond).catch((error) => respond({ ok: false, error: error.message }));
-      return true;
+    if (message?.type === 'bl-engine-reset' || message?.type === 'bl-engine-reload') {
+      // Start a fresh temporary chat. The address is what puts the page in temporary mode.
+      // A reload after signing in lets this page pick up the new sign-in.
+      frame.src = 'https://chatgpt.com/?temporary-chat=true';
+      respond({ ok: true });
+      return false;
     }
     if (message?.type === 'bl-engine-status') {
       try {
@@ -134,4 +140,17 @@
   });
 
   log('engine-started');
+
+  // Report whether ChatGPT is signed in on the hidden page, so the panel can show it.
+  // Sent when the state changes, and never as a reply, so it cannot loop.
+  let lastSignedIn = null;
+  setInterval(() => {
+    let signedIn = false;
+    try { signedIn = Boolean(find(COMPOSER)); } catch { /* frame still loading */ }
+    // The first reading is reported too, so the panel shows the state after a reload.
+    if (signedIn !== lastSignedIn) {
+      lastSignedIn = signedIn;
+      log('signed-in-state', { signedIn });
+    }
+  }, 2000);
 })();

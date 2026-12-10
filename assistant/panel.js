@@ -722,6 +722,7 @@ async function refresh(force) {
       markStatus(true);
       setStatus('ChatGPT runs inside the extension');
       paintModels();
+      paintSignIn();
     } else if (state.settings.chatgptMode === 'temporary') {
       // In temporary mode the page's own model is used, so the companion is not needed.
       state.models.chatgpt = [{ id: '', name: 'The model chosen in the ChatGPT tab' }];
@@ -983,6 +984,23 @@ $('#chatgpt-mode').addEventListener('change', (event) => {
   const value = event.target.value;
   state.settings.chatgptMode = value === 'temporary' || value === 'engine' ? value : 'companion';
   save();
+});
+
+$('#chatgpt-signin').addEventListener('click', () => {
+  chrome.runtime.sendMessage({ type: 'bl-chatgpt-signin' }).catch(() => {});
+  $('#chatgpt-signin-hint').textContent = 'A ChatGPT sign-in tab opened. Sign in there, and it closes itself. Then come back here.';
+});
+
+// Shows whether ChatGPT is signed in for the no-tab mode.
+const paintSignIn = async () => {
+  const saved = (await chrome.storage.local.get('bl.chatgpt.signedIn'))['bl.chatgpt.signedIn'];
+  const node = $('#chatgpt-signin-hint');
+  if (!node) return;
+  if (saved === true) node.textContent = 'ChatGPT is signed in for the no-tab mode.';
+  else if (saved === false) node.textContent = 'ChatGPT is not signed in for the no-tab mode yet. Use the button once.';
+};
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes['bl.chatgpt.signedIn']) paintSignIn();
 });
 
 for (const button of document.querySelectorAll('.suggest')) {

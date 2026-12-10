@@ -139,6 +139,10 @@
             <option value="temporary">Temporary chat in a background tab</option>
           </select>
           <p class="hint">The official sign-in sends each message on its own, so a long chat resends its history every round. Inside the extension runs ChatGPT in a hidden page with no tab. You sign in to ChatGPT there once. The temporary chat keeps one conversation open in a background tab. None of them appear in your ChatGPT history.</p>
+          <div class="actions" style="margin-top:10px">
+            <button type="button" class="ghost" id="chatgpt-signin">Sign in to ChatGPT for the no-tab mode</button>
+          </div>
+          <p class="hint" id="chatgpt-signin-hint">The no-tab mode keeps its own ChatGPT sign-in, separate from the one in your browser. Use the button once.</p>
         </div>
 
         <div class="actions">
