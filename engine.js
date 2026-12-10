@@ -117,7 +117,7 @@
     if (message?.type === 'bl-engine-ask') {
       // The request stays open until the reply is complete, so the answer carries the text.
       send(message)
-        .then((text) => respond({ ok: true, id: message.id, text }))
+        .then((text) => respond({ ok: true, text }))
         .catch((error) => respond({ ok: false, error: error.message }));
       return true;
     }

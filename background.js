@@ -238,8 +238,9 @@ const openChatGptSignIn = async () => {
 };
 
 const sendViaEngine = async (port, message) => {
+  // No id is needed here. The engine answers this request directly with the reply text.
   const answer = await new Promise((resolve) => {
-    chrome.runtime.sendMessage({ ...message, id }, (result) => {
+    chrome.runtime.sendMessage(message, (result) => {
       if (chrome.runtime.lastError) resolve({ error: 'The assistant engine is not running. Open the panel and try again.' });
       else resolve(result);
     });
