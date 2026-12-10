@@ -715,6 +715,13 @@ async function refresh(force) {
       markStatus(live);
       setStatus(live ? 'Claude is ready' : 'Open claude.ai and sign in once');
       paintModels();
+    } else if (state.settings.chatgptMode === 'engine') {
+      // In engine mode the hidden page's own model is used, so the companion is not needed.
+      state.models.chatgpt = [{ id: '', name: 'The model chosen in the hidden page' }];
+      state.settings.model.chatgpt = '';
+      markStatus(true);
+      setStatus('ChatGPT runs inside the extension');
+      paintModels();
     } else if (state.settings.chatgptMode === 'temporary') {
       // In temporary mode the page's own model is used, so the companion is not needed.
       state.models.chatgpt = [{ id: '', name: 'The model chosen in the ChatGPT tab' }];
@@ -783,7 +790,8 @@ const load = async () => {
   $('#gap').value = String(state.settings.gap ?? 1200);
   $('#open-with').value = state.settings.openWith === 'chatgpt' ? 'chatgpt' : 'claude';
   $('#reopen').value = state.settings.reopen === 'on' ? 'on' : 'off';
-  $('#chatgpt-mode').value = state.settings.chatgptMode === 'temporary' ? 'temporary' : 'companion';
+  const mode = state.settings.chatgptMode;
+  $('#chatgpt-mode').value = mode === 'temporary' || mode === 'engine' ? mode : 'companion';
 };
 
 // ---- events ----
@@ -972,7 +980,8 @@ $('#reopen').addEventListener('change', (event) => {
 });
 
 $('#chatgpt-mode').addEventListener('change', (event) => {
-  state.settings.chatgptMode = event.target.value === 'temporary' ? 'temporary' : 'companion';
+  const value = event.target.value;
+  state.settings.chatgptMode = value === 'temporary' || value === 'engine' ? value : 'companion';
   save();
 });
 

@@ -53,13 +53,16 @@
     "declarativeNetRequest",
     "sidePanel",
     "scripting",
-    "tabs"
+    "tabs",
+    "offscreen"
   ],
   "host_permissions": [
     "https://lowendtalk.com/*",
     "https://lowendspirit.com/*",
     "https://chatgpt.com/*",
     "https://claude.ai/*",
+    "https://openai.com/*",
+    "https://auth.openai.com/*",
     "http://127.0.0.1:1455/*"
   ],
   "commands": {

@@ -181,6 +181,9 @@ const claudeTab = async () => {
 
 const CHATGPT_ORIGIN = 'https://chatgpt.com';
 
+/** True when a tab is already open on that site. Never opens one. */
+const hasTab = async (origin) => Boolean(await chrome.tabs.query({ url: `${origin}/*` }).catch(() => []));
+
 /** ChatGPT temporary mode: one background tab, opened once and reused.
  *  An existing ChatGPT tab is used in place, so a second one is never opened. */
 const chatgptTab = async () => {
@@ -209,6 +212,33 @@ const sendViaTab = async (port, tabId, message) => {
     throw new Error('The page did not answer. Reload it and try again.');
   }
   return id;
+};
+
+/** The engine: an invisible extension page that holds ChatGPT in a frame.
+ *  No browser tab and no window. Started once and kept while the assistant is in use. */
+const ensureEngine = async () => {
+  if (await chrome.offscreen.hasDocument?.()) return;
+  await chrome.offscreen.createDocument({
+    url: 'engine.html',
+    reasons: ['IFRAME_SCRIPTING'],
+    justification: 'Runs the ChatGPT page inside the assistant without a browser tab.',
+  });
+};
+
+const sendViaEngine = async (port, message) => {
+  const answer = await new Promise((resolve) => {
+    chrome.runtime.sendMessage({ ...message, id }, (result) => {
+      if (chrome.runtime.lastError) resolve({ error: 'The assistant engine is not running. Open the panel and try again.' });
+      else resolve(result);
+    });
+  });
+  if (!answer?.ok) {
+    port.postMessage({ type: 'error', message: answer?.error || 'The assistant engine did not answer.' });
+    return null;
+  }
+  // The engine holds the request open until the reply is complete, so the text is in the answer.
+  port.postMessage({ type: 'done', text: answer.text || '' });
+  return null;
 };
 
 const waitReady = async (tabId, origin, timeout = 45000) => {
@@ -263,6 +293,13 @@ const listModels = async (port, provider) => {
 
 const askProvider = async (port, { provider, prompt, model, mode }) => {
   const id = crypto.randomUUID();
+
+  // ChatGPT engine mode: an invisible page holds ChatGPT in a frame. No tab, no window.
+  if (provider === 'chatgpt' && mode === 'engine') {
+    port.postMessage({ type: 'status', text: 'Asking ChatGPT' });
+    await ensureEngine();
+    return sendViaEngine(port, { type: 'bl-engine-ask', prompt });
+  }
 
   // ChatGPT temporary mode: the message goes through the page's own composer, so the
   // site makes the request and the temporary chat stays open between messages.
@@ -330,21 +367,25 @@ chrome.runtime.onConnect.addListener((port) => {
         claudeTab()
           .then((tabId) => sendToTab(tabId, { type: 'bl-cancel', id }))
           .catch(() => {});
-        chatgptTab()
-          .then((tabId) => sendToTab(tabId, { type: 'bl-cancel', id }))
-          .catch(() => {});
+        hasTab(CHATGPT_ORIGIN).then((open) => {
+          if (!open) return undefined;
+          return chatgptTab().then((tabId) => sendToTab(tabId, { type: 'bl-cancel', id }));
+        }).catch(() => {});
       }
       port.postMessage({ type: 'done', text: '', cancelled: true });
       return;
     }
     if (message?.type === 'reset') {
-      // Claude keeps one page and ChatGPT keeps a temporary chat, so both are told to start over.
+      // Claude keeps one page, the ChatGPT tab keeps a temporary chat, and the engine holds
+      // its own page. All three are told to start over. A page that is not open is not opened.
       claudeTab()
         .then((tabId) => sendToTab(tabId, { type: 'bl-reset' }))
         .catch(() => {});
-      chatgptTab()
-        .then((tabId) => sendToTab(tabId, { type: 'bl-reset' }))
-        .catch(() => {});
+      hasTab(CHATGPT_ORIGIN).then((open) => {
+        if (!open) return undefined;
+        return chatgptTab().then((tabId) => sendToTab(tabId, { type: 'bl-reset' }));
+      }).catch(() => {});
+      chrome.runtime.sendMessage({ type: 'bl-engine-reset' }).catch(() => {});
       return;
     }
     if (message?.type === 'models') {
