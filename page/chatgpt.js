@@ -66,7 +66,6 @@
         throw new Error('The ChatGPT tab is not in temporary mode. Press New, then try again.');
       }
 
-      const before = turns().length;
       insertText(box, prompt);
       const button = await waitReady(box);
       if (!button) throw new Error('ChatGPT did not accept the message. Press New, then send again.');
@@ -80,26 +79,31 @@
         button.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y }));
       }
 
-      // The reply streams into the page. Read the newest assistant turn until it stops changing.
+      // The reply streams into the page. The page does not keep every turn, so the number of
+      // replies on it can stay the same when a new one arrives. Watch the newest reply's text
+      // instead: it has to change from what was there before this message was sent.
+      const previous = turns().at(-1)?.innerText?.trim() || '';
       const startedAt = Date.now();
       let last = '';
       let stable = 0;
-      let seenNew = false;
+      let streamedAt = 0;
       for (;;) {
         if (currentAbort.signal.aborted) throw new DOMException('Aborted', 'AbortError');
         if (Date.now() - startedAt > 240000) throw new Error('ChatGPT did not finish in four minutes.');
         await sleep(400);
 
-        const all = turns();
-        if (all.length > before) seenNew = true;
-        const latest = all[all.length - 1];
-        const text = seenNew && latest ? (latest.innerText || '').trim() : '';
+        if (stopButton()) streamedAt = Date.now();
+
+        const latest = turns().at(-1);
+        const text = latest ? (latest.innerText || '').trim() : '';
         if (text && text === last) stable += 1;
         else stable = 0;
         last = text;
 
-        const streaming = Boolean(stopButton());
-        if (text && !streaming && stable >= 3) break;
+        // Done when the reply is new and has settled. If it has the same words as the reply
+        // before it, the page streaming and then settling is the sign that it is new.
+        const settledAfterStream = streamedAt && !stopButton() && Date.now() - streamedAt > 2000;
+        if (text && !stopButton() && stable >= 3 && (text !== previous || settledAfterStream)) break;
       }
 
       post('bl-done', id, { text: last });
