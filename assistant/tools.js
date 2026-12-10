@@ -136,7 +136,8 @@ const tools = {
     };
   },
 
-  /** Newest threads, or one category's. page is 1 based. */
+  /** Newest threads, or one category's. page is 1 based. The window is applied to each
+   *  thread's start date: "days" counts back from today, or give "from" and "to" dates. */
   async list_threads(args) {
     const site = siteOf(args);
     const page = idOf(args?.page) || 1;
@@ -153,11 +154,37 @@ const tools = {
       params.set('categoryID', String(match?.categoryID ?? slug));
     }
     const data = await api(`/api/v2/discussions?${params.toString()}`);
+
+    const day = 86400000;
+    const parseDay = (text) => {
+      const match = String(text || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      return match ? Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : NaN;
+    };
+    const today = new Date();
+    const midnight = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+    const fromExact = parseDay(args?.from);
+    const toExact = parseDay(args?.to);
+    const days = Math.max(1, Math.min(3650, idOf(args?.days) || 7));
+    const from = Number.isFinite(fromExact) ? fromExact : midnight - (days - 1) * day;
+    const to = Number.isFinite(toExact) ? toExact + day : midnight + day;
+
+    const threads = await Promise.all(records(data).map((item) => wholeThread(site, item)));
+    const inWindow = threads.filter((thread) => {
+      const started = Date.parse(thread.started || '');
+      return Number.isFinite(started) && started >= from && started < to;
+    });
+    const fromText = new Date(from).toISOString().slice(0, 10);
+    const toText = new Date(to - day).toISOString().slice(0, 10);
     return {
       site: site.name,
       category: slug || 'all',
       page,
-      threads: await Promise.all(records(data).map((item) => wholeThread(site, item))),
+      from: fromText,
+      to: toText,
+      threads: inWindow,
+      note: inWindow.length
+        ? `Threads started from ${fromText} to ${toText}, out of ${threads.length} read on this page.`
+        : `None of the ${threads.length} threads on this page started from ${fromText} to ${toText}. Try an earlier page, or widen the window with "days".`,
     };
   },
 
@@ -166,14 +193,27 @@ const tools = {
     const site = siteOf(args);
     const query = String(args?.query || '').trim();
     if (!query) throw new Error('search_posts needs a query.');
+    // The window is counted back from today. "days" is how far back; "from" and "to" are
+    // exact dates in the form 2026-11-26, for when the person names them.
+    const day = 86400000;
+    const parseDay = (text) => {
+      const match = String(text || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      return match ? Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : NaN;
+    };
+    const today = new Date();
+    const midnight = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+    const fromExact = parseDay(args?.from);
+    const toExact = parseDay(args?.to);
     const days = Math.max(1, Math.min(3650, idOf(args?.days) || 7));
+    const from = Number.isFinite(fromExact) ? fromExact : midnight - (days - 1) * day;
+    const to = Number.isFinite(toExact) ? toExact + day : midnight + day;
     const params = new URLSearchParams({ query, limit: String(Math.min(100, idOf(args?.limit) || 50)), sort: '-dateInserted' });
     if (args?.offers === true) params.set('categoryID', '2');
 
-    const cutoff = Date.now() - days * 86400000;
+    // A search hit is usually a comment inside a thread, so the hit's own date says nothing
+    // about when the deal was posted. Every hit is collected first.
     const byThread = new Map();
     for (const item of records(await api(`/api/v2/search?${params}`))) {
-      if (item.dateInserted && Date.parse(item.dateInserted) < cutoff) continue;
       const id = idOf(item.discussionID);
       if (!id) continue;
       const prior = byThread.get(id);
@@ -190,24 +230,36 @@ const tools = {
       }
     }
 
-    // A search hit is usually a comment inside a thread. What the person needs is the
-    // thread itself, so each result is completed with its entire first post.
+    // Each thread is completed with its entire first post. The window is then applied to
+    // the thread's own start date, which is the date the deal was posted.
     const results = [];
-    for (const found of [...byThread.values()].slice(0, Math.min(20, idOf(args?.limit) || 10))) {
+    const outside = [];
+    for (const found of [...byThread.values()]) {
+      let thread;
       try {
-        const thread = wholeThread(site, await api(`/api/v2/discussions/${found.id}`));
-        results.push({ ...thread, matched: found.hit, hits: found.hits });
+        thread = wholeThread(site, await api(`/api/v2/discussions/${found.id}`));
       } catch (error) {
-        // A thread that cannot be read is still reported, with the search hit alone.
-        results.push({ id: found.id, url: `${site.base}/discussion/${found.id}`, title: found.title, matched: found.hit, error: String(error.message).slice(0, 120) });
+        thread = { id: found.id, url: `${site.base}/discussion/${found.id}`, title: found.title, error: String(error.message).slice(0, 120) };
       }
+      const started = Date.parse(thread.started || '');
+      const inWindow = Number.isFinite(started) && started >= from && started < to;
+      const entry = { ...thread, matched: found.hit, hits: found.hits };
+      if (inWindow) results.push(entry);
+      else outside.push({ id: thread.id, title: thread.title, started: thread.started || '' });
     }
+
+    const fromText = new Date(from).toISOString().slice(0, 10);
+    const toText = new Date(to - day).toISOString().slice(0, 10);
     return {
       site: site.name,
       query,
-      days,
-      note: 'Each result is a whole thread with its entire first post. "matched" is the part the search found.',
+      from: fromText,
+      to: toText,
+      note: results.length
+        ? `Threads started from ${fromText} to ${toText}. Each has its entire first post.`
+        : `No thread was started from ${fromText} to ${toText}. Widen the window with "days", or give "from" and "to" dates.`,
       results,
+      ...(outside.length ? { outsideWindow: outside.slice(0, 15) } : {}),
     };
   },
 

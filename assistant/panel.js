@@ -23,10 +23,10 @@ const SYSTEM = `You answer questions about LowEndTalk and LowEndSpirit from live
   One thread: the link, the entire first post, who posted it, the date, and its token count.
 - read_comments {"id":224737,"page":1}
   The comments of one thread, in order.
-- list_threads {"category":"offers","page":1,"limit":30}
-  Newest threads, or one category's. Each comes back whole, like read_thread.
-- search_posts {"query":"2GB","days":7,"offers":true}
-  Searches post bodies within a number of days. Set "offers":true for a deal question. The forum reads a space as two words, so if one spelling comes back empty try another: "2GB", "2 GB", "2048MB".
+- list_threads {"category":"offers","page":1,"limit":30,"days":14}
+  Newest threads, or one category's. Each comes back whole, like read_thread. A thread is kept only if it started inside the window.
+- search_posts {"query":"2GB","days":14,"offers":true}
+  Searches post bodies. Each result is a whole thread, kept only if the thread started inside the window. Set "offers":true for a deal question. The forum reads a space as two words, so if one spelling comes back empty try another: "2GB", "2 GB", "2048MB".
 - read_user {"name":"someone"}
   One member, by name or by id: joined, last active, counts, roles, link.
 - user_threads {"userId":273524}
@@ -65,7 +65,9 @@ Then stop. The result arrives as the next message. After that, call another tool
 - Stop when you have what the question needs, or when two reads in a row add nothing new.
 
 ## For a deal or price question
-- Search with "offers":true. "This week" means 7 days; widen to 30 only when the week is thin, and say that you did.
+- Set the window to what the person asked for. "This week" is days 7. "Last 14 days" is days 14. "Last month" is days 30. If the person gives dates, send them as "from" and "to" in the form 2026-11-26.
+- Search with "offers":true. Widen the window only when it is thin, and say that you did.
+- A deal counts only if its thread started inside the window. A thread that started earlier is an older deal, and does not go in the answer.
 - One line per deal: provider, plan, RAM, price and term, start date, and whether the price recurs or is a first payment.
 - Cheapest first, by recurring price. Call a first-payment teaser a teaser.
 - Never say "cheapest" when candidates are left unread. Say "cheapest of the N I read".
@@ -88,21 +90,20 @@ This answer is read in a narrow side panel, so keep it short and easy to scan.
 - As long as the answer needs, and no longer.`;
 
 const state = {
-  provider: 'claude',
+  provider: 'chatgpt',
   settings: {
-    model: { claude: '', chatgpt: '' },
-    custom: { claude: '', chatgpt: '' },
+    model: { chatgpt: '' },
+    custom: { chatgpt: '' },
     rounds: 6,
     gap: 1200,
-    // Which provider the panel opens on, and whether the last chat comes back.
-    openWith: 'claude',
+    // Whether the last chat comes back when the panel opens.
+    openWith: 'chatgpt',
     reopen: 'off',
-    // How ChatGPT is asked. "companion" is the official sign-in. "temporary" uses the
-    // ChatGPT site in a background tab, where a temporary chat stays open between messages.
+    // How ChatGPT is asked. "companion" is the official sign-in. "engine" runs ChatGPT in a
+    // hidden page inside the extension. "temporary" uses a background tab.
     chatgptMode: 'companion',
   },
-  models: { claude: [], chatgpt: [] },
-  claudeLive: false,
+  models: { chatgpt: [] },
   view: [],
   history: [],
   turns: 0,
@@ -184,7 +185,7 @@ const markStatus = (on) => {
 
 // ---- turns ----
 
-// One request shape for both providers. The background routes it to the companion or to Claude's page.
+// The panel sends the request to the worker, which routes it to whichever ChatGPT mode is set.
 const pageTurn = (prompt, onDelta) =>
   new Promise((resolve, reject) => {
     pending = { onDelta, resolve, reject };
@@ -474,10 +475,6 @@ async function ask(text) {
 
   if (!state.chat) state.chat = newChatRecord();
 
-  if (state.provider === 'claude' && !currentModel()) {
-    await loadClaudeModels();
-  }
-
   const resuming = state.resuming;
 
   // Built before the new message is added, so the transcript holds earlier turns only.
@@ -629,9 +626,6 @@ async function ask(text) {
 // ---- providers and models ----
 
 const paintProvider = () => {
-  document.querySelectorAll('.switch button').forEach((button) => {
-    button.setAttribute('aria-selected', String(button.dataset.provider === state.provider));
-  });
   paintModels();
 };
 
@@ -674,13 +668,6 @@ const paintModels = () => {
   updateCounter();
 };
 
-const FALLBACK_MODELS = [
-  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
-  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
-  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
-  { id: 'claude-sonnet-5', name: 'Claude Sonnet 5' },
-];
-
 const requestModels = (provider) =>
   new Promise((resolve) => {
     let timer;
@@ -696,31 +683,11 @@ const requestModels = (provider) =>
     post({ type: 'models', provider });
   });
 
-async function loadClaudeModels() {
-  const live = await requestModels('claude');
-  let list = live.filter((model) => !/fable/i.test(`${model.id} ${model.name || ''}`));
-  state.claudeLive = list.length > 0;
-  if (!state.claudeLive) list = FALLBACK_MODELS;
-  state.models.claude = list;
-  const preferred = 'claude-opus-5-5';
-  if (!state.settings.model.claude || !list.some((item) => item.id === state.settings.model.claude)) {
-    state.settings.model.claude = list.some((item) => item.id === preferred) ? preferred : (list[0]?.id || '');
-  }
-  if (state.provider === 'claude') paintModels();
-  return list;
-}
-
 async function refresh(force) {
   setStatus('Checking your session');
   markStatus(false);
   try {
-    if (state.provider === 'claude') {
-      if (force || !state.models.claude.length) await loadClaudeModels();
-      const live = Boolean(state.claudeLive);
-      markStatus(live);
-      setStatus(live ? 'Claude is ready' : 'Open claude.ai and sign in once');
-      paintModels();
-    } else if (state.settings.chatgptMode === 'engine') {
+    if (state.settings.chatgptMode === 'engine') {
       // In engine mode the hidden page's own model is used, so the companion is not needed.
       state.models.chatgpt = [{ id: '', name: 'The model chosen in the hidden page' }];
       state.settings.model.chatgpt = '';
@@ -787,14 +754,14 @@ const load = async () => {
     state.settings = {
       ...state.settings,
       ...saved,
-      model: { ...state.settings.model, ...(saved.model || {}) },
-      custom: { ...state.settings.custom, ...(saved.custom || {}) },
+      model: { chatgpt: saved.model?.chatgpt || '' },
+      custom: { chatgpt: saved.custom?.chatgpt || '' },
     };
   }
   setGap(state.settings.gap);
   $('#rounds').value = String(state.settings.rounds ?? 6);
   $('#gap').value = String(state.settings.gap ?? 1200);
-  $('#open-with').value = state.settings.openWith === 'chatgpt' ? 'chatgpt' : 'claude';
+  $('#open-with').value = 'chatgpt';
   $('#reopen').value = state.settings.reopen === 'on' ? 'on' : 'off';
   const mode = state.settings.chatgptMode;
   $('#chatgpt-mode').value = mode === 'temporary' || mode === 'engine' ? mode : 'companion';
@@ -813,15 +780,6 @@ document.querySelectorAll('.switch button').forEach((button) => {
     refresh(false);
   });
 });
-
-$('#gear').addEventListener('click', () => {
-  $('#settings').showModal();
-  refresh(false);
-});
-
-$('#close-settings').addEventListener('click', () => $('#settings').close());
-
-$('#refresh').addEventListener('click', () => refresh(true));
 
 const newChat = () => {
   if (state.running) return;
@@ -867,7 +825,7 @@ const loadChat = async (chat) => {
     await store.saveChat(chat);
   }
 
-  state.provider = chat.provider || 'claude';
+  state.provider = 'chatgpt';
   state.view = [];
   state.history = [];
   state.turns = 0;
@@ -921,7 +879,7 @@ const openHistory = async () => {
     title.textContent = chat.title || 'Untitled chat';
     const meta = document.createElement('span');
     const date = new Date(chat.updatedAt || Date.now()).toLocaleDateString();
-    meta.textContent = `${chat.provider === 'chatgpt' ? 'ChatGPT' : 'Claude'} · ${date} · ${formatTokens(sumTokens(chat.tokens))} tokens`;
+    meta.textContent = `${'ChatGPT'} · ${date} · ${formatTokens(sumTokens(chat.tokens))} tokens`;
     button.append(title, meta);
     button.addEventListener('click', () => loadChat(chat));
     box.append(button);
@@ -976,7 +934,7 @@ $('#gap').addEventListener('change', (event) => {
 });
 
 $('#open-with').addEventListener('change', (event) => {
-  state.settings.openWith = event.target.value === 'chatgpt' ? 'chatgpt' : 'claude';
+  state.settings.openWith = 'chatgpt';
   save();
 });
 
@@ -1087,7 +1045,7 @@ setInterval(() => {
     await load();
 
     // The panel opens on the provider chosen in settings.
-    state.provider = state.settings.openWith === 'chatgpt' ? 'chatgpt' : 'claude';
+    state.provider = 'chatgpt';
     paintProvider();
 
     // The last chat comes back only when the setting asks for it.
@@ -1133,6 +1091,11 @@ setInterval(() => {
 
 // Keep the model list current while the panel is open.
 setInterval(() => {
-  if (state.running || state.provider !== 'claude') return;
-  loadClaudeModels().catch(() => {});
+  if (state.running) return;
+  requestModels('chatgpt').then((list) => {
+    if (list.length) {
+      state.models.chatgpt = list;
+      paintModels();
+    }
+  }).catch(() => {});
 }, 120000);

@@ -1,4 +1,4 @@
-// Token accounting. Claude reports usage; everything else is estimated.
+// Token accounting. ChatGPT reports usage; anything without a figure is estimated.
 export const estimate = (text) => Math.ceil(String(text || '').length / 4);
 
 export const sum = (tokens) => (tokens?.in || 0) + (tokens?.out || 0);
