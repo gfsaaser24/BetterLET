@@ -51,6 +51,7 @@
     "alarms",
     "storage",
     "declarativeNetRequest",
+    "declarativeNetRequestWithHostAccess",
     "sidePanel",
     "scripting",
     "tabs",

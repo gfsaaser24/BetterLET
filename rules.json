@@ -20,7 +20,7 @@
       ]
     },
     "condition": {
-      "regexFilter": "^https://(chatgpt\\.com|chat\\.openai\\.com|openai\\.com|auth\\.openai\\.com)/",
+      "regexFilter": "^https://([a-z0-9-]+\\.)?(chatgpt\\.com|chat\\.openai\\.com|openai\\.com|oaistatic\\.com|oaiusercontent\\.com)/",
       "resourceTypes": ["sub_frame", "xmlhttprequest", "script", "stylesheet", "image", "font", "websocket", "other"]
     }
   }
