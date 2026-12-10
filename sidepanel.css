@@ -181,6 +181,40 @@ button, textarea, input, select { font: inherit; color: inherit; }
 .turn-ai pre code { padding: 0; background: none; }
 .turn-ai strong { font-weight: 600; }
 
+/* Tables: compact, with lines between rows. A wide table scrolls sideways inside its box
+   instead of stretching the panel. */
+.turn-ai .table-wrap {
+  margin: 0 0 10px;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.turn-ai table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.turn-ai th,
+.turn-ai td {
+  padding: 6px 9px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.turn-ai tr:last-child td { border-bottom: none; }
+
+.turn-ai th {
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface2);
+}
+
 .turn-error {
   padding: 9px 11px;
   border: 1px solid var(--danger);
@@ -233,6 +267,16 @@ button, textarea, input, select { font: inherit; color: inherit; }
 .tool details[open] summary::before { transform: rotate(45deg); }
 
 .tool b { color: var(--ink); font-weight: 600; }
+
+/* What the tool returned, on the closed row. Muted, and pushed to the right. */
+.tool-summary {
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  opacity: .85;
+}
 
 .tool pre {
   margin: 0;

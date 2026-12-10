@@ -77,7 +77,13 @@ Then stop. The result arrives as the next message. After that, call another tool
 - If a tool fails, say what failed.
 
 ## Style
-Plain and direct, no preamble. As long as the answer needs, and no longer.`;
+This answer is read in a narrow side panel, so keep it short and easy to scan.
+
+- Lead with the answer in one or two sentences.
+- Then a table only when you are comparing things, with one row per item and the few columns that matter.
+- No more than eight rows in a table. If there are more items, show the best ones and say how many more there are.
+- Never add a section that repeats the table, such as a list of the same deals or the same coupons.
+- As long as the answer needs, and no longer.`;
 
 const state = {
   provider: 'claude',
@@ -316,6 +322,23 @@ const collectIds = (value, set) => {
   }
 };
 
+// A one-line account of what a tool returned, shown on the closed tool row.
+const toolSummary = (tool, result) => {
+  if (!result || typeof result !== 'object') return '';
+  if (result.error) return `Failed: ${String(result.error).slice(0, 80)}`;
+  if (Array.isArray(result.results)) return `${result.results.length} thread${result.results.length === 1 ? '' : 's'}`;
+  if (Array.isArray(result.threads)) return `${result.threads.length} thread${result.threads.length === 1 ? '' : 's'}`;
+  if (Array.isArray(result.comments)) return `${result.comments.length} comment${result.comments.length === 1 ? '' : 's'}`;
+  if (Array.isArray(result.conversations)) return `${result.conversations.length} conversation${result.conversations.length === 1 ? '' : 's'}`;
+  if (Array.isArray(result.categories)) return `${result.categories.length} categories`;
+  if (result.post) return `${formatTokens(tokensOfText(result.post))} tokens`;
+  if (result.text) return `${formatTokens(tokensOfText(result.text))} tokens of text`;
+  if (result.name && result.id != null) return String(result.name);
+  return '';
+};
+
+const tokensOfText = (text) => Math.ceil(String(text || '').length / 4);
+
 const renderEntry = (entry) => {
   empty.hidden = true;
   const node = document.createElement('div');
@@ -333,7 +356,13 @@ const renderEntry = (entry) => {
     node.textContent = entry.text;
   } else if (entry.type === 'tool') {
     node.className = 'turn tool';
-    node.innerHTML = `<details><summary><b>${escapeHTML(toolName(entry.tool))}</b> ${escapeHTML(entry.label || '')}</summary><pre>${escapeHTML(entry.result || '')}</pre></details>`;
+    // The summary is rebuilt from the stored result, so it survives a restored chat.
+    let summary = entry.summary || '';
+    if (!summary && entry.result) {
+      try { summary = toolSummary(entry.tool, JSON.parse(entry.result)); } catch { /* not stored as JSON */ }
+    }
+    const summaryHtml = summary ? `<span class="tool-summary">${escapeHTML(summary)}</span>` : '';
+    node.innerHTML = `<details><summary><b>${escapeHTML(toolName(entry.tool))}</b> ${escapeHTML(entry.label || '')}${summaryHtml}</summary><pre>${escapeHTML(entry.result || '')}</pre></details>`;
     node.querySelector('details').addEventListener('toggle', (event) => {
       entry.open = event.target.open;
     });
@@ -567,7 +596,11 @@ async function ask(text) {
       collectIds(toolResult, sources);
 
       row.result = JSON.stringify(toolResult, null, 2);
-      row.node.querySelector('pre').textContent = row.result;
+      // Redraw the row so its summary shows. It is the last row, so its place is safe.
+      const wasOpen = Boolean(row.open);
+      row.node.remove();
+      renderEntry(row);
+      if (wasOpen) row.node.querySelector('details').open = true;
 
       // Every call carries the rules, the earlier turns and every tool result, all whole.
       scratch += `\n\nTool result for ${call.tool}:\n${JSON.stringify(toolResult)}\n\nThat is data for you. Answer if you have enough, or call one more tool.`;

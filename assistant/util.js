@@ -49,6 +49,8 @@ export function renderMarkdown(source) {
   let html = '';
   let list = '';
   let paragraph = [];
+  // How many lines have already been rendered as part of a table.
+  let consumed = 0;
   const flush = () => {
     if (paragraph.length) {
       html += `<p>${paragraph.join('<br>')}</p>`;
@@ -64,11 +66,39 @@ export function renderMarkdown(source) {
 
   for (const line of lines) {
     const trimmed = line.trim();
+
+    // A line that belongs to a table rendered above it is already done.
+    if (consumed > 0) { consumed -= 1; continue; }
+
     if (!trimmed) {
       flush();
       closeList();
       continue;
     }
+
+    // A table: a header row, a divider row, then the data rows. Rendered as a real table
+    // so each column lines up, in a box that scrolls sideways when it is too wide.
+    if (/^\|.+\|$/.test(trimmed) && /^\|[\s:|-]+\|$/.test((lines[lines.indexOf(line) + 1] || '').trim())) {
+      flush();
+      closeList();
+      const rows = [];
+      let index = lines.indexOf(line);
+      while (index < lines.length && /^\|.+\|$/.test(lines[index].trim())) {
+        const cells = lines[index].trim().slice(1, -1).split('|').map((cell) => cell.trim());
+        if (!cells.every((cell) => /^:?-{2,}:?$/.test(cell))) rows.push(cells);
+        index += 1;
+      }
+      const [head, ...body] = rows;
+      html += [
+        '<div class="table-wrap"><table>',
+        `<thead><tr>${head.map((cell) => `<th>${cell}</th>`).join('')}</tr></thead>`,
+        `<tbody>${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody>`,
+        '</table></div>',
+      ].join('');
+      consumed = index - lines.indexOf(line) - 1;
+      continue;
+    }
+
     if (/^\u0000B\d+\u0000$/.test(trimmed)) {
       flush();
       closeList();
